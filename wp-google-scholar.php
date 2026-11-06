@@ -2,6 +2,7 @@
 
 /**
  * Plugin Name: Google Scholar Profile Display
+ * Tested up to: 7.1.4
  * Plugin URI: https://openwpclub.com/
  * Description: Displays Google Scholar profile information using shortcode [scholar_profile]
  * Version: 1.7.0
