@@ -361,7 +361,7 @@ class Settings
     $template = file_exists($template_path) ? file_get_contents($template_path) : false;
 
     if ($template === false) {
-      wp_die(__('Sync script template is missing from this plugin install.', 'google-scholar-wp'));
+      wp_die(esc_html__('Sync script template is missing from this plugin install.', 'google-scholar-wp'));
     }
 
     $current_user = wp_get_current_user();
@@ -1058,8 +1058,8 @@ class Settings
 
         case 'rate_limited':
           $minutes = isset($get_params['minutes']) ? intval($get_params['minutes']) : 5;
-          // translators: %d is the number of minutes to wait
           return sprintf(
+            // translators: %d is the number of minutes to wait
             __('Please wait %d more minute(s) before refreshing again. This prevents rate limiting from Google Scholar.', 'google-scholar-wp'),
             $minutes
           );

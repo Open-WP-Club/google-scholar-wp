@@ -430,10 +430,10 @@ $cooldown_remaining = $can_refresh ? 0 : ceil(($cooldown_period - $time_since_re
                     <?php if (!$can_refresh): ?>
                       <span class="scholar-cooldown-notice">
                         <?php
-                        // translators: %d is the number of minutes remaining
                         printf(
+                          // translators: %d is the number of minutes remaining
                           esc_html__('Please wait %d more minute(s) before refreshing again.', 'google-scholar-wp'),
-                          $cooldown_remaining
+                          (int) $cooldown_remaining
                         ); ?>
                       </span>
                     <?php endif; ?>

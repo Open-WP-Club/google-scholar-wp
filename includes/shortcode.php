@@ -601,12 +601,12 @@ class Shortcode
     $coauthor_count = count($data['coauthors']);
 
     // translators: %d is the number of co-authors
-    $coauthor_text = sprintf(esc_html(_n('%d co-author', '%d co-authors', $coauthor_count, 'google-scholar-wp')), $coauthor_count);
+    $coauthor_text = sprintf(_n('%d co-author', '%d co-authors', $coauthor_count, 'google-scholar-wp'), $coauthor_count);
 
     echo '<div class="scholar-card scholar-coauthors">
             <div class="scholar-card-header">
                 <h2 class="scholar-card-title">' . esc_html__('Co-authors', 'google-scholar-wp') . '</h2>
-                <div class="scholar-card-info">' . $coauthor_text . '</div>
+                <div class="scholar-card-info">' . esc_html($coauthor_text) . '</div>
             </div>
             <div class="scholar-card-content">
                 <div class="scholar-coauthor-list">';
