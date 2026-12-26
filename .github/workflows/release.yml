@@ -4,6 +4,11 @@ on:
   release:
     types: [created]
 
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -131,3 +136,11 @@ jobs:
             release_id,
             body: release.body + buildInfo
           });
+
+    # Plugin Hub installs {repository}.zip and verifies its SHA-256 and
+    # build provenance attestation.
+    - name: Publish the package for Plugin Hub
+      uses: Open-WP-Club/.github/actions/publish-plugin-package@main
+      with:
+        zip: ${{ github.event.repository.name }}.zip
+        tag: ${{ github.event.release.tag_name }}

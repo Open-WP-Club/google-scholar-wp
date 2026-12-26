@@ -1,0 +1,27 @@
+name: Release package
+
+# The release workflow publishes {repository}.zip with its SHA-256 and a
+# build provenance attestation for every new release. Run this by hand to
+# publish them for a release made before that, from its existing zip.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to package
+        required: true
+      repackage:
+        description: Publish the release's existing zip instead of building it again
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  package:
+    uses: Open-WP-Club/.github/.github/workflows/plugin-release.yml@main
+    with:
+      tag: ${{ inputs.tag || github.event.release.tag_name }}
+      repackage: ${{ inputs.repackage == true }}
