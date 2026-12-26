@@ -1,9 +1,12 @@
 name: Release package
 
-# The release workflow publishes {repository}.zip with its SHA-256 and a
-# build provenance attestation for every new release. Run this by hand to
-# publish them for a release made before that, from its existing zip.
+# Builds {repository}.zip from the release tag with the shared Open WP Club
+# workflow and publishes it with its SHA-256 and a build provenance
+# attestation, the files Plugin Hub installs and verifies. Run it by hand to
+# package an existing release again.
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -12,7 +15,7 @@ on:
       repackage:
         description: Publish the release's existing zip instead of building it again
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
@@ -20,7 +23,11 @@ permissions:
   attestations: write
 
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
   package:
+    needs: tests
     uses: Open-WP-Club/.github/.github/workflows/plugin-release.yml@main
     with:
       tag: ${{ inputs.tag || github.event.release.tag_name }}
