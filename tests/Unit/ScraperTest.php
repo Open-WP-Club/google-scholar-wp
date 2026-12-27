@@ -5,6 +5,7 @@ namespace WPScholar\Tests\Unit;
 use Brain\Monkey;
 use Brain\Monkey\Functions;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use WPScholar\Scraper;
 
@@ -229,9 +230,7 @@ class ScraperTest extends TestCase
     // handle_http_error (private)
     // ==========================================
 
-    /**
-     * @dataProvider httpErrorProvider
-     */
+    #[DataProvider('httpErrorProvider')]
     public function test_handle_http_error(int $statusCode, string $expectedType): void
     {
         $scraper = new Scraper();
@@ -996,7 +995,7 @@ class ScraperTest extends TestCase
         Functions\expect('wp_remote_get')->once()->andReturn(['response' => ['code' => 200], 'body' => $html]);
         Functions\when('wp_remote_retrieve_response_code')->justReturn(200);
         Functions\when('wp_remote_retrieve_body')->justReturn($html);
-        Functions\when('sleep')->justReturn(0);
+        Functions\when('usleep')->justReturn(null);
 
         $publications = [
             ['google_scholar_url' => 'https://scholar.google.com/a', 'authors' => 'A Vaswani, N Shazeer…'],
@@ -1024,7 +1023,7 @@ class ScraperTest extends TestCase
         Functions\expect('wp_remote_get')->times(15)->andReturn(['response' => ['code' => 200], 'body' => $html]);
         Functions\when('wp_remote_retrieve_response_code')->justReturn(200);
         Functions\when('wp_remote_retrieve_body')->justReturn($html);
-        Functions\when('sleep')->justReturn(0);
+        Functions\when('usleep')->justReturn(null);
 
         $result = $scraper->expand_truncated_authors($publications);
 
@@ -1032,5 +1031,148 @@ class ScraperTest extends TestCase
             return !empty($pub['authors_full']);
         });
         $this->assertCount(15, $resolved);
+    }
+
+    // ==========================================
+    // Multi-page scraping (mocked HTTP)
+    // ==========================================
+
+    /**
+     * Build a publications table with $count rows, ids starting at $from.
+     */
+    private function publicationRowsHtml(int $from, int $count): string
+    {
+        $rows = '';
+        for ($i = $from; $i < $from + $count; $i++) {
+            $rows .= '<tr class="gsc_a_tr"><td><a class="gsc_a_at" href="/citations?view_op=view_citation&amp;citation_for_view=ABCDEFGHIJKL:' . $i . '">Paper ' . $i . '</a>'
+                . '<div class="gs_gray">A Author</div><div class="gs_gray">Venue</div></td>'
+                . '<td><a class="gsc_a_ac gs_ibl" href="/scholar?cites=' . $i . '">' . $i . '</a></td>'
+                . '<td><span class="gsc_a_h gsc_a_hc gs_ibl">2020</span></td></tr>';
+        }
+        return '<html><body><table><tbody>' . $rows . '</tbody></table></body></html>';
+    }
+
+    /**
+     * Route mocked Scholar requests: the main profile page, then one
+     * response per cstart offset (an int status code means an HTTP error).
+     */
+    private function mockScholarPages(array $pagesByStart, bool $stubDelay = true): void
+    {
+        $mainHtml = '<html><body><div id="gsc_prf"><div id="gsc_prf_in">Jane Doe</div></div></body></html>';
+
+        Functions\when('wp_remote_get')->alias(function ($url) use ($mainHtml, $pagesByStart) {
+            if (!preg_match('/cstart=(\d+)/', $url, $m)) {
+                return ['code' => 200, 'body' => $mainHtml];
+            }
+            $page = $pagesByStart[(int) $m[1]] ?? '<html><body></body></html>';
+            return is_int($page) ? ['code' => $page, 'body' => ''] : ['code' => 200, 'body' => $page];
+        });
+        Functions\when('wp_remote_retrieve_response_code')->alias(function ($response) {
+            return $response['code'];
+        });
+        Functions\when('wp_remote_retrieve_body')->alias(function ($response) {
+            return $response['body'];
+        });
+        if ($stubDelay) {
+            Functions\when('usleep')->justReturn(null);
+        }
+    }
+
+    public function test_scrape_collects_publications_across_pages(): void
+    {
+        $this->mockScholarPages([
+            0 => $this->publicationRowsHtml(0, 20),
+            20 => $this->publicationRowsHtml(20, 5),
+        ]);
+
+        $data = (new Scraper())->scrape('ABCDEFGHIJKL');
+
+        $this->assertSame('Jane Doe', $data['name']);
+        $this->assertCount(25, $data['publications']);
+    }
+
+    public function test_scrape_fails_instead_of_saving_partial_list_when_a_later_page_errors(): void
+    {
+        // Regression: a 429 on page 2 used to end pagination quietly, and
+        // the 20-publication result replaced the full stored list.
+        $this->mockScholarPages([
+            0 => $this->publicationRowsHtml(0, 20),
+            20 => 429,
+        ]);
+
+        $scraper = new Scraper();
+        $this->assertFalse($scraper->scrape('ABCDEFGHIJKL'));
+        $this->assertSame('rate_limited', $scraper->get_last_error_details()['type']);
+    }
+
+    public function test_scrape_never_returns_more_than_max_publications(): void
+    {
+        $this->mockScholarPages([
+            0 => $this->publicationRowsHtml(0, 20),
+            20 => $this->publicationRowsHtml(20, 20),
+            40 => $this->publicationRowsHtml(40, 20),
+        ]);
+
+        $scraper = new Scraper();
+        $scraper->set_config(['max_publications' => 50]);
+        $data = $scraper->scrape('ABCDEFGHIJKL');
+
+        $this->assertCount(50, $data['publications']);
+    }
+
+    public function test_fractional_request_delay_is_not_truncated_to_zero(): void
+    {
+        $this->mockScholarPages([
+            0 => $this->publicationRowsHtml(0, 20),
+            20 => $this->publicationRowsHtml(20, 1),
+        ], false);
+        Functions\expect('usleep')->once()->with(500000);
+
+        $scraper = new Scraper();
+        $scraper->set_config(['request_delay' => 0.5]);
+        $scraper->scrape('ABCDEFGHIJKL');
+    }
+
+    // ==========================================
+    // Character encoding
+    // ==========================================
+
+    public function test_fragment_without_charset_keeps_utf8_text(): void
+    {
+        // Pasted cstart=N fragments carry no <meta charset>; DOMDocument
+        // would otherwise decode them as ISO-8859-1.
+        $html = '<table><tr class="gsc_a_tr"><td><a class="gsc_a_at" href="/x">Über die Lösung</a>'
+            . '<div class="gs_gray">J Müller, Z Ćirić…</div></td></tr></table>';
+
+        $pubs = (new Scraper())->import_publications_fragment_html($html);
+
+        $this->assertSame('Über die Lösung', $pubs[0]['title']);
+        $this->assertSame('J Müller, Z Ćirić…', $pubs[0]['authors']);
+    }
+
+    public function test_parsing_restores_libxml_error_mode(): void
+    {
+        $previous = libxml_use_internal_errors(false);
+
+        (new Scraper())->import_publications_fragment_html('<table><tr class="gsc_a_tr"></tr>');
+
+        $this->assertFalse(libxml_use_internal_errors($previous));
+    }
+
+    // ==========================================
+    // validate_scraped_data() with per-profile existing data
+    // ==========================================
+
+    public function test_validate_uses_given_existing_data_instead_of_default_profile(): void
+    {
+        // An additional profile must not be judged against the default
+        // profile's stored publications.
+        Functions\expect('get_option')->never();
+
+        $this->assertTrue(Scraper::validate_scraped_data(['name' => 'New', 'publications' => []], false));
+        $this->assertFalse(Scraper::validate_scraped_data(
+            ['name' => 'Old', 'publications' => []],
+            ['name' => 'Old', 'publications' => [['title' => 'Paper']]]
+        ));
     }
 }

@@ -37,17 +37,21 @@ if (!defined('YEAR_IN_SECONDS')) {
     define('YEAR_IN_SECONDS', 31536000);
 }
 
-// WordPress debug constants
+// WordPress debug constants. WP_DEBUG_LOG stays off so the real
+// wp_scholar_log() returns before touching get_option()/error_log().
 if (!defined('WP_DEBUG')) {
     define('WP_DEBUG', true);
 }
 if (!defined('WP_DEBUG_LOG')) {
-    define('WP_DEBUG_LOG', true);
+    define('WP_DEBUG_LOG', false);
 }
 
 // Plugin constants
 if (!defined('WP_SCHOLAR_VERSION')) {
-    define('WP_SCHOLAR_VERSION', '1.4.0');
+    define('WP_SCHOLAR_VERSION', '1.8.0');
+}
+if (!defined('WP_SCHOLAR_PLUGIN_FILE')) {
+    define('WP_SCHOLAR_PLUGIN_FILE', dirname(__DIR__) . '/wp-google-scholar.php');
 }
 if (!defined('WP_SCHOLAR_PLUGIN_DIR')) {
     define('WP_SCHOLAR_PLUGIN_DIR', dirname(__DIR__) . '/');
@@ -57,16 +61,6 @@ if (!defined('WP_SCHOLAR_PLUGIN_URL')) {
 }
 if (!defined('WP_SCHOLAR_MAX_CONSECUTIVE_FAILURES')) {
     define('WP_SCHOLAR_MAX_CONSECUTIVE_FAILURES', 5);
-}
-
-/**
- * Global logging function stub (no-op for tests)
- */
-if (!function_exists('wp_scholar_log')) {
-    function wp_scholar_log($message, $level = 'info')
-    {
-        // No-op during tests
-    }
 }
 
 /**
@@ -115,6 +109,17 @@ if (!function_exists('is_wp_error')) {
     function is_wp_error($thing)
     {
         return $thing instanceof WP_Error;
+    }
+}
+
+/**
+ * number_format_i18n stub - WordPress core formats with the site locale;
+ * tests use the en_US separators.
+ */
+if (!function_exists('number_format_i18n')) {
+    function number_format_i18n($number, $decimals = 0)
+    {
+        return number_format((float) $number, abs((int) $decimals));
     }
 }
 
@@ -177,3 +182,6 @@ if (!class_exists('WP_Application_Passwords')) {
         }
     }
 }
+
+// Real plugin functions (autoloader, lifecycle hooks, logging, notices).
+require_once WP_SCHOLAR_PLUGIN_DIR . 'includes/functions.php';

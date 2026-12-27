@@ -5,6 +5,7 @@ namespace WPScholar\Tests\Unit;
 use Brain\Monkey;
 use Brain\Monkey\Functions;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use WPScholar\Scheduler;
 
@@ -272,9 +273,7 @@ class SchedulerTest extends TestCase
         $this->assertFalse($scheduler->is_data_stale());
     }
 
-    /**
-     * @dataProvider tolerancePerFrequencyProvider
-     */
+    #[DataProvider('tolerancePerFrequencyProvider')]
     public function test_correct_tolerance_per_frequency(string $frequency, int $staleAge): void
     {
         $scheduler = $this->createSchedulerWithoutConstructor();
@@ -547,5 +546,21 @@ class SchedulerTest extends TestCase
 
         // Should not overwrite
         $this->assertSame(999, $schedules['weekly']['interval']);
+    }
+
+    public function test_add_schedules_registers_every_offered_frequency(): void
+    {
+        // Regression: only the currently selected frequency used to be
+        // registered, so an event still scheduled with the previous
+        // recurrence could not be rescheduled after the setting changed.
+        $scheduler = $this->createSchedulerWithoutConstructor();
+        Functions\when('__')->returnArg();
+
+        $schedules = $scheduler->add_schedules([]);
+
+        foreach (['daily', 'weekly', 'monthly', 'yearly'] as $frequency) {
+            $this->assertArrayHasKey($frequency, $schedules);
+        }
+        $this->assertSame(31536000, $schedules['yearly']['interval']);
     }
 }

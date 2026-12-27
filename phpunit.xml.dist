@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-    xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/9.6/phpunit.xsd"
+    xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
     bootstrap="tests/bootstrap.php"
+    cacheDirectory=".phpunit.cache"
     colors="true"
-    verbose="true"
+    displayDetailsOnTestsThatTriggerDeprecations="true"
+    displayDetailsOnTestsThatTriggerWarnings="true"
+    displayDetailsOnPhpunitDeprecations="true"
     failOnRisky="true"
     failOnWarning="true"
+    failOnDeprecation="true"
+    failOnPhpunitDeprecation="true"
     beStrictAboutOutputDuringTests="false"
 >
     <testsuites>
@@ -15,16 +20,16 @@
         </testsuite>
     </testsuites>
 
-    <coverage processUncoveredFiles="true">
+    <source>
         <include>
             <directory suffix=".php">includes</directory>
             <file>wp-google-scholar.php</file>
         </include>
-    </coverage>
+    </source>
 
     <php>
         <const name="ABSPATH" value="/tmp/wordpress/" />
         <const name="WP_DEBUG" value="true" />
-        <const name="WP_DEBUG_LOG" value="true" />
+        <const name="WP_DEBUG_LOG" value="false" />
     </php>
 </phpunit>

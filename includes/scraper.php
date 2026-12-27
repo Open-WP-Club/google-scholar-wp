@@ -2,6 +2,10 @@
 
 namespace WPScholar;
 
+if (!defined('ABSPATH')) {
+  exit; // Exit if accessed directly
+}
+
 class Scraper
 {
   // Configuration constants
@@ -13,6 +17,7 @@ class Scraper
   private const MAX_SCRAPING_PAGES = 25;
   private const HTTP_TIMEOUT_SECONDS = 30;
   private const IMAGE_CACHE_DURATION = 86400; // 24 hours
+  private const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36';
 
   // Google truncates the compact author line on the profile/publications
   // table with this character once it doesn't fit - the full list only
@@ -437,7 +442,7 @@ class Scraper
     $response = wp_remote_get($original_url, array(
       'timeout' => self::HTTP_TIMEOUT_SECONDS,
       'headers' => array(
-        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+        'User-Agent' => self::USER_AGENT,
         'Accept' => 'image/webp,image/apng,image/*,*/*;q=0.8',
         'Accept-Language' => 'en-US,en;q=0.9',
         'Cache-Control' => 'no-cache',
@@ -534,8 +539,14 @@ class Scraper
         return false;
       }
 
-      // Then get all publications across multiple pages
+      // Then get all publications across multiple pages. A page that fails
+      // to load aborts the whole scrape: saving a partial list would
+      // silently replace the complete one stored from an earlier run.
       $all_publications = $this->scrape_all_publications($profile_id);
+      if ($all_publications === null) {
+        wp_scholar_log("Failed to scrape publications for: $profile_id", 'error');
+        return false;
+      }
 
       if ($this->expand_authors) {
         $all_publications = $this->expand_truncated_authors($all_publications, $this->previous_publications);
@@ -565,7 +576,7 @@ class Scraper
     $response = wp_remote_get($url, array(
       'timeout' => self::HTTP_TIMEOUT_SECONDS,
       'headers' => array(
-        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+        'User-Agent' => self::USER_AGENT
       )
     ));
 
@@ -712,7 +723,11 @@ class Scraper
     }
   }
 
-  private function scrape_all_publications($profile_id)
+  /**
+   * @return array|null Publications, or null when a page failed to load
+   *                    (last_error_details is set)
+   */
+  private function scrape_all_publications($profile_id): ?array
   {
     $all_publications = array();
     $current_start = 0;
@@ -722,6 +737,10 @@ class Scraper
       wp_scholar_log("Fetching publications page $page_number (start: $current_start)");
 
       $publications = $this->scrape_publications_page($profile_id, $current_start);
+
+      if ($publications === null) {
+        return null;
+      }
 
       if (empty($publications)) {
         wp_scholar_log("No more publications found on page $page_number");
@@ -746,33 +765,46 @@ class Scraper
       }
 
       // Add delay between requests to be respectful to Google Scholar
-      sleep($this->request_delay);
+      $this->pause();
     }
+
+    // Pages come in whole page_size chunks; never keep more than configured.
+    $all_publications = array_slice($all_publications, 0, $this->max_publications);
 
     wp_scholar_log("Total publications collected: " . count($all_publications));
     return $all_publications;
   }
 
-  private function scrape_publications_page($profile_id, $start = 0)
+  /**
+   * @return array|null Publications on the page (empty when there are no
+   *                    more), or null when the request failed
+   */
+  private function scrape_publications_page($profile_id, $start = 0): ?array
   {
     $url = "https://scholar.google.com/citations?user=" . urlencode($profile_id) . "&hl=en&cstart=" . $start . "&pagesize=" . $this->page_size;
 
     $response = wp_remote_get($url, array(
       'timeout' => self::HTTP_TIMEOUT_SECONDS,
       'headers' => array(
-        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
+        'User-Agent' => self::USER_AGENT
       )
     ));
 
     if (is_wp_error($response)) {
       wp_scholar_log('Error fetching publications page - ' . $response->get_error_message(), 'error');
-      return array();
+      $this->last_error_details = array(
+        'type' => 'network_error',
+        'message' => $response->get_error_message(),
+        'url' => $url
+      );
+      return null;
     }
 
     $status_code = wp_remote_retrieve_response_code($response);
     if ($status_code !== 200) {
       wp_scholar_log("Publications page returned HTTP $status_code");
-      return array();
+      $this->handle_http_error($status_code, $url, $profile_id);
+      return null;
     }
 
     $html = wp_remote_retrieve_body($response);
@@ -1071,11 +1103,7 @@ class Scraper
 
   private function parse_main_profile_html($html, $profile_id, $skip_avatar_download = false, $skip_coauthor_avatars = false, $include_publications = false)
   {
-    $doc = new \DOMDocument();
-    libxml_use_internal_errors(true);
-    $doc->loadHTML($html);
-    libxml_clear_errors();
-    $xpath = new \DOMXPath($doc);
+    $xpath = $this->create_xpath($html);
 
     $data = array(
       'avatar' => '',
@@ -1120,13 +1148,36 @@ class Scraper
     return $data;
   }
 
-  private function extract_publications_from_html($html)
+  /**
+   * Parse HTML into an XPath instance. Scholar pages are UTF-8, but
+   * DOMDocument assumes ISO-8859-1 unless told otherwise - which garbles
+   * non-ASCII names and breaks the "…" truncation check for pasted
+   * fragments without a <meta charset>. libxml's error mode is restored
+   * afterwards so this doesn't leak into other plugins.
+   */
+  private function create_xpath(string $html): \DOMXPath
   {
     $doc = new \DOMDocument();
-    libxml_use_internal_errors(true);
-    $doc->loadHTML($html);
+    $previous = libxml_use_internal_errors(true);
+    $doc->loadHTML('<?xml encoding="UTF-8">' . $html);
     libxml_clear_errors();
-    $xpath = new \DOMXPath($doc);
+    libxml_use_internal_errors($previous);
+
+    return new \DOMXPath($doc);
+  }
+
+  /**
+   * Wait request_delay seconds between Scholar requests. usleep() because
+   * the delay can be fractional (sleep() would truncate 0.5 to 0).
+   */
+  private function pause(): void
+  {
+    usleep((int) round($this->request_delay * 1000000));
+  }
+
+  private function extract_publications_from_html($html)
+  {
+    $xpath = $this->create_xpath($html);
 
     return $this->extract_publications_from_xpath($xpath);
   }
@@ -1370,7 +1421,7 @@ class Scraper
     $response = wp_remote_get($citation_url, array(
       'timeout' => self::HTTP_TIMEOUT_SECONDS,
       'headers' => array(
-        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
+        'User-Agent' => self::USER_AGENT
       )
     ));
 
@@ -1389,11 +1440,7 @@ class Scraper
       return null;
     }
 
-    $doc = new \DOMDocument();
-    libxml_use_internal_errors(true);
-    $doc->loadHTML($html);
-    libxml_clear_errors();
-    $xpath = new \DOMXPath($doc);
+    $xpath = $this->create_xpath($html);
 
     $value_node = $xpath->query(
       "//div[@class='gsc_oci_field' and normalize-space(text())='Authors']/following-sibling::div[@class='gsc_oci_value'][1]"
@@ -1466,7 +1513,7 @@ class Scraper
         $pub['authors_full'] = true;
       }
 
-      sleep($this->request_delay);
+      $this->pause();
     }
     unset($pub);
 
@@ -1475,8 +1522,12 @@ class Scraper
 
   /**
    * Validate scraped data to ensure it's complete and reasonable
+   *
+   * @param mixed $data Freshly scraped/imported data
+   * @param array|false|null $existing_data Data currently stored for the same profile;
+   *                                         null reads the default profile's option
    */
-  public static function validate_scraped_data($data)
+  public static function validate_scraped_data($data, $existing_data = null)
   {
     if (!is_array($data)) {
       wp_scholar_log("Data validation failed: not an array");
@@ -1504,8 +1555,10 @@ class Scraper
     // Basic sanity check - if someone has 0 publications, that might be suspicious
     // unless it's a new profile
     if (count($data['publications']) === 0) {
-      $existing_data = get_option('scholar_profile_data');
-      if ($existing_data && isset($existing_data['publications']) && count($existing_data['publications']) > 0) {
+      if ($existing_data === null) {
+        $existing_data = get_option('scholar_profile_data');
+      }
+      if (is_array($existing_data) && !empty($existing_data['publications']) && is_array($existing_data['publications'])) {
         wp_scholar_log("Data validation warning: new data has 0 publications but existing data has publications");
         return false;
       }

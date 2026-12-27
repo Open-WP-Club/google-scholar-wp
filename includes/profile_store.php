@@ -48,7 +48,9 @@ class ProfileStore
 
   private static function update_record(string $profile_id, array $record): void
   {
-    update_option(self::option_name_for($profile_id), $record);
+    // Not autoloaded: a profile's publication list can be large and is only
+    // needed on pages that render that profile, not on every request.
+    update_option(self::option_name_for($profile_id), $record, false);
   }
 
   public static function get_ids($default_id = ''): array
@@ -124,7 +126,8 @@ class ProfileStore
   {
     $profile_id = self::normalize_id($profile_id);
     if ($profile_id === '' || $profile_id === self::normalize_id($default_id)) {
-      return get_option('scholar_profile_data_status', self::default_status());
+      $status = get_option('scholar_profile_data_status', self::default_status());
+      return is_array($status) ? $status : self::default_status();
     }
 
     $status = self::get_record($profile_id)['status'] ?? null;

@@ -45,14 +45,16 @@ $cooldown_remaining = $can_refresh ? 0 : ceil(($cooldown_period - $time_since_re
           <?php
           // Check if message contains HTML and should not be escaped
           if (isset($message['is_html']) && $message['is_html']) {
+            // class must be allowed: the error markup is styled via
+            // .scholar-error-suggestions / .scholar-error-blocked-notice.
             echo wp_kses($message['message'], array(
               'strong' => array(),
               'em' => array(),
               'br' => array(),
-              'ul' => array(),
+              'ul' => array('class' => array()),
               'li' => array(),
-              'div' => array(),
-              'span' => array()
+              'div' => array('class' => array()),
+              'span' => array('class' => array())
             ));
           } else {
             echo esc_html($message['message']);
@@ -493,7 +495,7 @@ $cooldown_remaining = $can_refresh ? 0 : ceil(($cooldown_period - $time_since_re
 
             <div class="scholar-status-stats">
               <div class="scholar-stat">
-                <span class="scholar-stat-number"><?php echo number_format($profile_data['citations']['total']); ?></span>
+                <span class="scholar-stat-number"><?php echo esc_html(number_format_i18n((int) ($profile_data['citations']['total'] ?? 0))); ?></span>
                 <span class="scholar-stat-label"><?php esc_html_e('Citations', 'google-scholar-wp'); ?></span>
               </div>
               <div class="scholar-stat">

@@ -3,7 +3,7 @@
 namespace WPScholar;
 
 if (!defined('ABSPATH')) {
-  exit; // Exit if accessed directly
+  $this->terminate(); // Exit if accessed directly
 }
 
 class Settings
@@ -34,6 +34,17 @@ class Settings
       'plugin_action_links_' . plugin_basename(WP_SCHOLAR_PLUGIN_DIR . 'wp-google-scholar.php'),
       array($this, 'add_settings_link')
     );
+  }
+
+  /**
+   * End the request after a redirect or file download. A method (not a bare
+   * exit) so tests can exercise the admin-post handlers end to end.
+   *
+   * @return never
+   */
+  protected function terminate(): void
+  {
+    exit;
   }
 
   public function add_menu_page()
@@ -74,7 +85,10 @@ class Settings
     }
 
     // Sanitize and validate settings
-    $input = $_POST['scholar_profile_settings'];
+    $input = wp_unslash($_POST['scholar_profile_settings']);
+    if (!is_array($input)) {
+      $input = array();
+    }
     $validation_errors = array();
 
     // Validate profile ID format
@@ -85,7 +99,7 @@ class Settings
       if (strlen($profile_id) < self::MIN_PROFILE_ID_LENGTH || strlen($profile_id) > self::MAX_PROFILE_ID_LENGTH) {
         $validation_errors[] = sprintf(
           // translators: %1$d is minimum length, %2$d is maximum length
-          esc_html__('Profile ID should be between %1$d-%2$d characters long.', 'google-scholar-wp'),
+          __('Profile ID should be between %1$d-%2$d characters long.', 'google-scholar-wp'),
           self::MIN_PROFILE_ID_LENGTH,
           self::MAX_PROFILE_ID_LENGTH
         );
@@ -104,13 +118,13 @@ class Settings
 
     // Validate each additional profile ID the same way as the primary one,
     // instead of silently dropping bad entries.
-    $additional_ids = array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $input['profile_ids'] ?? '')));
+    $additional_ids = array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', (string) ($input['profile_ids'] ?? ''))));
     foreach ($additional_ids as $additional_id) {
       if (!ProfileStore::is_valid_id($additional_id)) {
         $validation_errors[] = sprintf(
           // translators: %s is the invalid profile ID the admin entered
-          esc_html__('Additional Profile ID "%s" is invalid - it must be 8-20 characters of letters, numbers, underscores, and hyphens.', 'google-scholar-wp'),
-          esc_html(sanitize_text_field($additional_id))
+          __('Additional Profile ID "%s" is invalid - it must be 8-20 characters of letters, numbers, underscores, and hyphens.', 'google-scholar-wp'),
+          sanitize_text_field($additional_id)
         );
       }
     }
@@ -125,7 +139,7 @@ class Settings
         ),
         admin_url('options-general.php')
       ));
-      exit;
+      $this->terminate();
     }
 
     // Get current settings to preserve any values not in the form
@@ -135,7 +149,7 @@ class Settings
     $sanitized = $this->sanitize_settings($input, $current_settings);
     update_option($this->option_name, $sanitized);
     ProfileStore::set_registered_ids(
-      preg_split('/\r\n|\r|\n/', $input['profile_ids'] ?? ''),
+      preg_split('/\r\n|\r|\n/', (string) ($input['profile_ids'] ?? '')),
       $sanitized['profile_id']
     );
 
@@ -148,7 +162,7 @@ class Settings
       array('page' => $this->page_slug, 'settings-updated' => 'true'),
       admin_url('options-general.php')
     ));
-    exit;
+    $this->terminate();
   }
 
   public function handle_manual_refresh()
@@ -175,7 +189,7 @@ class Settings
         array('page' => $this->page_slug, 'refresh' => 'failed', 'message' => 'browser_mode'),
         admin_url('options-general.php')
       ));
-      exit;
+      $this->terminate();
     }
 
     // Rate limiting: Prevent refreshes more than once every few minutes.
@@ -194,19 +208,19 @@ class Settings
         ),
         admin_url('options-general.php')
       ));
-      exit;
+      $this->terminate();
     }
-
-    // Update the last manual refresh timestamp
-    ProfileStore::set_meta($profile_id, 'last_manual_refresh', time(), $default_profile_id);
 
     if (empty($profile_id)) {
       wp_safe_redirect(add_query_arg(
         array('page' => $this->page_slug, 'refresh' => 'failed', 'message' => 'no_profile_id'),
         admin_url('options-general.php')
       ));
-      exit;
+      $this->terminate();
     }
+
+    // Update the last manual refresh timestamp
+    ProfileStore::set_meta($profile_id, 'last_manual_refresh', time(), $default_profile_id);
 
     // Update status to indicate we're starting a manual refresh
     $scheduler = new Scheduler();
@@ -227,12 +241,15 @@ class Settings
 
     $data = $scraper->scrape($profile_id);
 
-    if ($data && Scraper::validate_scraped_data($data)) {
+    if ($data && Scraper::validate_scraped_data($data, $previous_data)) {
       ProfileStore::set_data($profile_id, $data, $default_profile_id);
       ProfileStore::set_meta($profile_id, 'last_update', time(), $default_profile_id);
 
-      // Reset consecutive failures counter
+      // Reset failure tracking, including the backoff timer - otherwise the
+      // next scheduled update would still be skipped after this success.
       ProfileStore::delete_meta($profile_id, 'consecutive_failures', $default_profile_id);
+      ProfileStore::delete_meta($profile_id, 'last_error_details', $default_profile_id);
+      ProfileStore::delete_meta($profile_id, 'next_retry', $default_profile_id);
 
       // Update status to success
       $scheduler->update_data_status('success', sprintf(
@@ -280,7 +297,8 @@ class Settings
       $redirect_args = array(
         'page' => $this->page_slug,
         'refresh' => 'failed',
-        'message' => 'scrape_failed'
+        'message' => 'scrape_failed',
+        'profile' => $profile_id
       );
 
       // Add error type for more specific handling
@@ -290,7 +308,7 @@ class Settings
 
       wp_safe_redirect(add_query_arg($redirect_args, admin_url('options-general.php')));
     }
-    exit;
+    $this->terminate();
   }
 
   /**
@@ -314,7 +332,7 @@ class Settings
       array('page' => $this->page_slug, 'clear' => 'success'),
       admin_url('options-general.php')
     ));
-    exit;
+    $this->terminate();
   }
 
   /**
@@ -341,10 +359,16 @@ class Settings
       array('page' => $this->page_slug, 'sync_download' => 'failed'),
         admin_url('options-general.php')
       ));
-      exit;
+      $this->terminate();
     }
 
     $user_id = get_current_user_id();
+
+    if (!class_exists('WP_Application_Passwords') ||
+      (function_exists('wp_is_application_passwords_available_for_user') && !wp_is_application_passwords_available_for_user(wp_get_current_user()))) {
+      wp_die(esc_html__('Application Passwords are not available on this site (they require WordPress 5.6+ and HTTPS, and may be disabled by a plugin). The automated sync script needs them to authenticate.', 'google-scholar-wp'));
+    }
+
     $this->revoke_sync_credentials($user_id);
 
     $password_result = \WP_Application_Passwords::create_new_application_password($user_id, array(
@@ -384,7 +408,7 @@ class Settings
     header('Content-Length: ' . strlen($script));
     // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- streaming a generated shell script file, not HTML; escaping would corrupt it.
     echo $script;
-    exit;
+    $this->terminate();
   }
 
   /**
@@ -416,7 +440,7 @@ class Settings
       array('page' => $this->page_slug, 'sync_revoke' => 'success'),
       admin_url('options-general.php')
     ));
-    exit;
+    $this->terminate();
   }
 
   /**
@@ -473,25 +497,27 @@ class Settings
       ? 'append'
       : 'replace';
 
-    $result = $this->process_import($content, $import_mode, 'browser', $_POST['scholar_target_profile_id'] ?? '');
+    $target_profile_id = ProfileStore::normalize_id(wp_unslash($_POST['scholar_target_profile_id'] ?? ''));
+    $result = $this->process_import($content, $import_mode, 'browser', $target_profile_id);
 
     if (isset($result['error'])) {
       wp_safe_redirect(add_query_arg(
         array(
           'page' => $this->page_slug,
           'import' => 'failed',
-          'error_type' => $result['error']['type'] ?? 'unknown'
+          'error_type' => $result['error']['type'] ?? 'unknown',
+          'profile' => $target_profile_id
         ),
         admin_url('options-general.php')
       ));
-      exit;
+      $this->terminate();
     }
 
     wp_safe_redirect(add_query_arg(
       array('page' => $this->page_slug, 'import' => 'success'),
       admin_url('options-general.php')
     ));
-    exit;
+    $this->terminate();
   }
 
   /**
@@ -557,7 +583,7 @@ class Settings
 
     $data = $result['data'];
 
-    if (!Scraper::validate_scraped_data($data)) {
+    if (!Scraper::validate_scraped_data($data, $existing_data)) {
       $error = array(
         'type' => 'validation_failed',
         'message' => 'The imported data did not look complete enough to save. Please make sure you copied the full profile page.'
@@ -572,6 +598,7 @@ class Settings
     ProfileStore::set_meta($profile_id, 'last_update', time(), $default_profile_id);
     ProfileStore::delete_meta($profile_id, 'consecutive_failures', $default_profile_id);
     ProfileStore::delete_meta($profile_id, 'last_error_details', $default_profile_id);
+    ProfileStore::delete_meta($profile_id, 'next_retry', $default_profile_id);
 
     $scheduler = new Scheduler();
     $status_message = $source === 'sync'
@@ -839,7 +866,7 @@ class Settings
       <tbody>
         <tr>
           <td>' . esc_html__('Citations', 'google-scholar-wp') . '</td>
-          <td>' . esc_html(number_format($profile_data['citations']['total'] ?? 0)) . '</td>
+          <td>' . esc_html(number_format_i18n((int) ($profile_data['citations']['total'] ?? 0))) . '</td>
         </tr>
         <tr>
           <td>h-index</td>
@@ -857,7 +884,9 @@ class Settings
       printf(
         /* translators: %s: human-readable time difference, e.g. "3 days" */
         esc_html__('Last updated %s ago.', 'google-scholar-wp'),
-        esc_html(human_time_diff($last_update, current_time('timestamp')))
+        // last_update is stored with time() (UTC), so compare against time();
+        // current_time('timestamp') is offset by the site's timezone.
+        esc_html(human_time_diff((int) $last_update, time()))
       );
     }
     if ($is_data_stale) {
@@ -999,7 +1028,7 @@ class Settings
       return __('Select Browser mode before importing profile data.', 'google-scholar-wp');
     }
 
-    $error_details = get_option('scholar_profile_last_error_details');
+    $error_details = $this->get_request_error_details($get_params);
 
     if ($error_details) {
       $message = $this->format_detailed_error_message($error_details);
@@ -1048,7 +1077,7 @@ class Settings
    */
   private function get_enhanced_error_message($get_params)
   {
-    $error_details = get_option('scholar_profile_last_error_details');
+    $error_details = $this->get_request_error_details($get_params);
 
     // Handle specific URL parameter messages first
     if (isset($get_params['message'])) {
@@ -1087,6 +1116,26 @@ class Settings
   }
 
   /**
+   * Error details for the profile a failed refresh/import redirect names
+   * (its 'profile' query arg), falling back to the default profile.
+   *
+   * @return array|false|null
+   */
+  private function get_request_error_details($get_params)
+  {
+    $requested = isset($get_params['profile']) ? ProfileStore::normalize_id(wp_unslash($get_params['profile'])) : '';
+    if ($requested !== '') {
+      $options = get_option($this->option_name, array());
+      $default_profile_id = is_array($options) ? ($options['profile_id'] ?? '') : '';
+      if ($requested !== ProfileStore::normalize_id($default_profile_id) && ProfileStore::is_registered($requested, $default_profile_id)) {
+        return ProfileStore::get_meta($requested, 'last_error_details', null, $default_profile_id);
+      }
+    }
+
+    return get_option('scholar_profile_last_error_details');
+  }
+
+  /**
    * Format detailed error message with helpful suggestions
    */
   private function format_detailed_error_message($error_details)
@@ -1098,11 +1147,11 @@ class Settings
     $message = '<strong>' . esc_html($error_details['user_message']) . '</strong>';
 
     if (isset($error_details['status_code'])) {
-      $message .= sprintf(' <em>(HTTP %d)</em>', $error_details['status_code']);
+      $message .= sprintf(' <em>(HTTP %d)</em>', (int) $error_details['status_code']);
     }
 
     if (!empty($error_details['suggestions']) && is_array($error_details['suggestions'])) {
-      $message .= '<br><br><strong>' . __('What you can try:', 'google-scholar-wp') . '</strong>';
+      $message .= '<br><br><strong>' . esc_html__('What you can try:', 'google-scholar-wp') . '</strong>';
       $message .= '<ul class="scholar-error-suggestions">';
       foreach ($error_details['suggestions'] as $suggestion) {
         $message .= '<li>' . esc_html($suggestion) . '</li>';
@@ -1113,10 +1162,10 @@ class Settings
     // Add specific guidance for blocked access (403 errors)
     if ($error_details['type'] === 'blocked_access') {
       $message .= '<br><div class="scholar-error-blocked-notice">';
-      $message .= '<strong>🔒 ' . __('Server Access Blocked', 'google-scholar-wp') . '</strong><br>';
-      $message .= __('This is the most common issue and is usually temporary. Google Scholar blocks server IPs that make too many requests.', 'google-scholar-wp');
-      $message .= '<br><strong>' . __('Recommended action:', 'google-scholar-wp') . '</strong> ';
-      $message .= __('Wait 1-2 hours and try again. If the problem persists, contact your hosting provider.', 'google-scholar-wp');
+      $message .= '<strong>🔒 ' . esc_html__('Server Access Blocked', 'google-scholar-wp') . '</strong><br>';
+      $message .= esc_html__('This is the most common issue and is usually temporary. Google Scholar blocks server IPs that make too many requests.', 'google-scholar-wp');
+      $message .= '<br><strong>' . esc_html__('Recommended action:', 'google-scholar-wp') . '</strong> ';
+      $message .= esc_html__('Wait 1-2 hours and try again. If the problem persists, contact your hosting provider.', 'google-scholar-wp');
       $message .= '</div>';
     }
 
@@ -1172,8 +1221,8 @@ class Settings
   {
     $settings_link = sprintf(
       '<a href="%s">%s</a>',
-      admin_url('options-general.php?page=' . $this->page_slug),
-      __('Settings', 'google-scholar-wp')
+      esc_url(admin_url('options-general.php?page=' . $this->page_slug)),
+      esc_html__('Settings', 'google-scholar-wp')
     );
     array_unshift($links, $settings_link);
     return $links;

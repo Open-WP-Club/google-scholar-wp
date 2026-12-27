@@ -302,4 +302,179 @@ class ShortcodeTest extends TestCase
         ];
         $this->assertTrue($this->shortcode->public_validate_display_data($data));
     }
+
+    // ==========================================
+    // render_profile() end to end
+    // ==========================================
+
+    /**
+     * Stub WordPress for a full shortcode render and return the output.
+     * failOnWarning makes any "Undefined array key" warning fail the test.
+     */
+    private function renderProfile(array $options, array $data, array $atts = []): string
+    {
+        Functions\stubEscapeFunctions();
+        Functions\stubTranslationFunctions();
+        Functions\when('add_shortcode')->justReturn(true);
+        Functions\when('add_action')->justReturn(true);
+        Functions\when('wp_enqueue_style')->justReturn(true);
+        Functions\when('wp_enqueue_script')->justReturn(true);
+        Functions\when('sanitize_text_field')->returnArg();
+        Functions\when('wp_json_encode')->alias('json_encode');
+        Functions\when('remove_query_arg')->justReturn('https://example.com/page/');
+        Functions\when('add_query_arg')->alias(function ($key, $value, $url) {
+            return $url . '?' . $key . '=' . $value;
+        });
+        Functions\when('shortcode_atts')->alias(function ($defaults, $atts) {
+            return array_merge($defaults, (array) $atts);
+        });
+        Functions\when('get_option')->alias(function ($name, $default = false) use ($options, $data) {
+            switch ($name) {
+                case 'scholar_profile_settings':
+                    return $options;
+                case 'scholar_profile_data':
+                    return $data;
+                case 'scholar_profile_data_status':
+                    return ['status' => 'success', 'message' => '', 'timestamp' => time(), 'consecutive_failures' => 0];
+                case 'scholar_profile_last_update':
+                    return time();
+            }
+            return $default;
+        });
+
+        return (new Shortcode())->render_profile($atts);
+    }
+
+    private function minimalProfileData(array $overrides = []): array
+    {
+        return array_merge([
+            'name' => 'Jane Doe',
+            'affiliation' => 'Example University',
+            'avatar' => '',
+            'interests' => [],
+            'citations' => ['total' => 0],
+            'coauthors' => [],
+            'publications' => [],
+        ], $overrides);
+    }
+
+    public function test_render_with_only_profile_id_saved_shows_all_sections(): void
+    {
+        // Display toggles missing from the stored settings must default to
+        // shown, without "Undefined array key" warnings.
+        $html = $this->renderProfile(
+            ['profile_id' => 'ABCDEFGHIJKL'],
+            $this->minimalProfileData(['publications' => [['title' => 'Paper One', 'year' => '2024', 'citations' => 3]]])
+        );
+
+        $this->assertStringContainsString('Jane Doe', $html);
+        $this->assertStringContainsString('Paper One', $html);
+    }
+
+    public function test_render_tolerates_publications_with_missing_fields(): void
+    {
+        $html = $this->renderProfile(
+            ['profile_id' => 'ABCDEFGHIJKL'],
+            $this->minimalProfileData(['publications' => [['title' => 'Legacy Paper']]])
+        );
+
+        $this->assertStringContainsString('Legacy Paper', $html);
+        $this->assertStringContainsString('data-citations="0"', $html);
+    }
+
+    public function test_render_respects_disabled_sections(): void
+    {
+        $html = $this->renderProfile(
+            ['profile_id' => 'ABCDEFGHIJKL', 'show_info' => '0', 'show_publications' => '0', 'show_coauthors' => '0', 'show_avatar' => '0'],
+            $this->minimalProfileData(['publications' => [['title' => 'Hidden Paper']]])
+        );
+
+        $this->assertStringNotContainsString('Hidden Paper', $html);
+        $this->assertStringNotContainsString('scholar-profile-info', $html);
+    }
+
+    public function test_render_metrics_with_partial_citation_data(): void
+    {
+        $html = $this->renderProfile(
+            ['profile_id' => 'ABCDEFGHIJKL'],
+            $this->minimalProfileData(['citations' => ['total' => 1234, 'h_index' => 7]])
+        );
+
+        $this->assertStringContainsString('scholar-metrics', $html);
+        $this->assertStringContainsString('1,234', $html);
+    }
+
+    public function test_render_hides_metrics_when_all_zero(): void
+    {
+        $html = $this->renderProfile(['profile_id' => 'ABCDEFGHIJKL'], $this->minimalProfileData());
+
+        $this->assertStringNotContainsString('scholar-metrics', $html);
+    }
+
+    public function test_render_without_publications_reports_a_single_page(): void
+    {
+        $html = $this->renderProfile(['profile_id' => 'ABCDEFGHIJKL'], $this->minimalProfileData());
+
+        preg_match('/data-pagination="([^"]+)"/', $html, $m);
+        $pagination = json_decode(html_entity_decode($m[1]), true);
+        $this->assertSame(1, $pagination['current_page']);
+        $this->assertSame(1, $pagination['total_pages']);
+    }
+
+    public function test_render_unregistered_profile_shows_not_configured_message(): void
+    {
+        $html = $this->renderProfile(['profile_id' => 'ABCDEFGHIJKL'], $this->minimalProfileData(), ['profile_id' => 'SOMEONEELSE1']);
+
+        $this->assertStringContainsString('not configured', $html);
+    }
+
+    public function test_render_applies_sort_from_url_across_all_pages(): void
+    {
+        // scholar-sorting.js writes the visitor's sort into the URL and tells
+        // them to reload "to sort all publications" - the shortcode must
+        // honor it, sorting before pagination.
+        $publications = [];
+        for ($i = 1; $i <= 25; $i++) {
+            $publications[] = ['title' => "Paper $i", 'year' => (string) (2000 + $i), 'citations' => $i];
+        }
+
+        $_GET = ['scholar_sort_by' => 'citations', 'scholar_sort_order' => 'desc'];
+        try {
+            $html = $this->renderProfile(
+                ['profile_id' => 'ABCDEFGHIJKL'],
+                $this->minimalProfileData(['publications' => $publications]),
+                ['per_page' => 20]
+            );
+        } finally {
+            $_GET = [];
+        }
+
+        // First page starts with the most cited paper, which was last in storage.
+        $this->assertLessThan(strpos($html, 'Paper 24<'), strpos($html, 'Paper 25<'));
+        $this->assertStringNotContainsString('Paper 1<', $html);
+    }
+
+    public function test_render_ignores_invalid_url_sort(): void
+    {
+        $_GET = ['scholar_sort_by' => 'evil', 'scholar_sort_order' => 'asc'];
+        try {
+            $html = $this->renderProfile(
+                ['profile_id' => 'ABCDEFGHIJKL'],
+                $this->minimalProfileData(['publications' => [['title' => 'B'], ['title' => 'A']]])
+            );
+        } finally {
+            $_GET = [];
+        }
+
+        $this->assertLessThan(strpos($html, '>A<'), strpos($html, '>B<'));
+    }
+
+    public function test_render_uses_h2_for_profile_name(): void
+    {
+        // The page's own title is the <h1>; the embedded profile must not add a second one.
+        $html = $this->renderProfile(['profile_id' => 'ABCDEFGHIJKL'], $this->minimalProfileData());
+
+        $this->assertStringNotContainsString('<h1', $html);
+        $this->assertStringContainsString('<h2 class="scholar-profile-name">Jane Doe</h2>', $html);
+    }
 }
