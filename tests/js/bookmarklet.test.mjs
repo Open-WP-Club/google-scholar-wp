@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildBookmarklet } from '../../scripts/build-bookmarklet.mjs';
+import { buildBookmarklet } from '../../bin/build-bookmarklet.mjs';
 import { createWindow, prepareBookmarklet, readAsset, readFixture, waitFor } from './helpers.mjs';
 
 const PROFILE_URL = 'https://scholar.google.com/citations?user=test123ABC&hl=en';

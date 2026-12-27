@@ -8,8 +8,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "node scripts/build-bookmarklet.mjs",
-    "build:check": "node scripts/build-bookmarklet.mjs --check",
+    "build": "node bin/build-bookmarklet.mjs",
+    "build:check": "node bin/build-bookmarklet.mjs --check",
     "test": "node --test \"tests/js/**/*.test.mjs\""
   },
   "devDependencies": {
