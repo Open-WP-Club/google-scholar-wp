@@ -8,7 +8,10 @@ if (!defined('ABSPATH')) {
 
 class SEO
 {
+  private const JSON_LD_FLAGS = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
+
   private array $output_hashes = array();
+  private array $structured_data_hashes = array();
 
   public function __construct()
   {
@@ -89,9 +92,9 @@ class SEO
 
     // Research interests as academic keywords
     if (!empty($data['interests']) && is_array($data['interests'])) {
-      $keywords = array_map(function ($interest) {
-        return is_array($interest) ? $interest['text'] : $interest;
-      }, $data['interests']);
+      $keywords = array_filter(array_map(function ($interest) {
+        return is_array($interest) ? ($interest['text'] ?? '') : $interest;
+      }, $data['interests']));
 
       if (!empty($keywords)) {
         echo '<meta name="citation_keywords" content="' . esc_attr(implode('; ', $keywords)) . '">' . "\n";
@@ -118,6 +121,13 @@ class SEO
     if (empty($data) || !is_array($data)) {
       return;
     }
+
+    // The same profile embedded twice on a page gets one Person schema.
+    $hash = md5(serialize(array($data['name'] ?? '', $data['affiliation'] ?? '')));
+    if (isset($this->structured_data_hashes[$hash])) {
+      return;
+    }
+    $this->structured_data_hashes[$hash] = true;
 
     // Add to footer to avoid conflicts
     add_action('wp_footer', function () use ($data, $publications) {
@@ -152,27 +162,26 @@ class SEO
     }
 
     if (!empty($data['interests'])) {
-      $keywords = array_map(function ($interest) {
-        return is_array($interest) ? $interest['text'] : $interest;
-      }, $data['interests']);
-      $person_schema['knowsAbout'] = array_slice($keywords, 0, 5);
+      $keywords = array_filter(array_map(function ($interest) {
+        return is_array($interest) ? ($interest['text'] ?? '') : $interest;
+      }, $data['interests']));
+      $person_schema['knowsAbout'] = array_values(array_slice($keywords, 0, 5));
     }
 
     // Add citation metrics as achievements
     if (!empty($data['citations']['total'])) {
       $person_schema['award'] = sprintf(
         '%s citations, h-index: %s',
-        number_format($data['citations']['total']),
+        number_format((int) $data['citations']['total']),
         $data['citations']['h_index'] ?? 0
       );
     }
 
     echo '<script type="application/ld+json">' . "\n";
-    // Slashes deliberately left escaped (no JSON_UNESCAPED_SLASHES): scraped
-    // profile text ends up inside an inline <script> tag, and an unescaped
-    // "</script>" in that text would terminate the tag early in the HTML
-    // parser, before JS/JSON parsing ever sees it.
-    echo wp_json_encode($person_schema);
+    // Scraped profile text ends up inside an inline <script> tag. Slashes stay
+    // escaped and <, >, &, ' and " are emitted as \u escapes so neither
+    // "</script>" nor "<!--" in that text can break out of the tag.
+    echo wp_json_encode($person_schema, self::JSON_LD_FLAGS);
     echo "\n" . '</script>' . "\n";
 
     // Publications as ItemList (simplified)
@@ -186,7 +195,7 @@ class SEO
       );
 
       echo '<script type="application/ld+json">' . "\n";
-      echo wp_json_encode($itemlist_schema);
+      echo wp_json_encode($itemlist_schema, self::JSON_LD_FLAGS);
       echo "\n" . '</script>' . "\n";
     }
   }

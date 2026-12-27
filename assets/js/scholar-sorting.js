@@ -1,27 +1,33 @@
 /**
  * Google Scholar Profile
  * Handles interactive sorting and pagination for publications table
+ *
+ * Several [scholar_profile] shortcodes can share one page, so all sorting
+ * state is kept per table - never in page-wide variables.
  */
 
 (function() {
   'use strict';
 
-  let currentSort = null;
-  let currentOrder = 'desc';
-  let allPublications = [];
-  let currentPaginationData = null;
+  const SORT_FIELDS = ['title', 'year', 'citations'];
+
+  /** @type {WeakMap<HTMLTableElement, {publications: Array, sortBy: ?string, order: string, pagination: ?Object}>} */
+  const tableState = new WeakMap();
 
   /**
    * Initialize sorting and pagination functionality when DOM is ready
    */
   function initSorting() {
       const tables = document.querySelectorAll('.scholar-publications-table[data-sortable="true"]');
-      
+
       tables.forEach(table => {
-          // Store all publications data for client-side sorting
-          storePublicationsData(table);
-          
-          // Initialize sort headers
+          tableState.set(table, {
+              publications: readPublications(table),
+              sortBy: null,
+              order: 'desc',
+              pagination: readPaginationData(table)
+          });
+
           const headers = table.querySelectorAll('th.sortable');
           headers.forEach(header => {
               header.addEventListener('click', handleSort);
@@ -29,72 +35,64 @@
           });
       });
 
-      // Initialize pagination click handlers
       initPaginationHandlers();
   }
 
   /**
-   * Store publications data for client-side sorting and pagination
+   * Pagination data the shortcode stores on the table's profile container.
    */
-  function storePublicationsData(table) {
+  function readPaginationData(table) {
       const profile = table.closest('.scholar-profile');
-      if (!profile) return;
-
-      // Get pagination data from the profile container
-      const paginationDataAttr = profile.getAttribute('data-pagination');
-      if (paginationDataAttr) {
-          try {
-              currentPaginationData = JSON.parse(paginationDataAttr);
-          } catch (e) {
-              console.error('Failed to parse pagination data:', e);
-              return;
-          }
+      const attr = profile && profile.getAttribute('data-pagination');
+      if (!attr) {
+          return null;
       }
+      try {
+          return JSON.parse(attr);
+      } catch (e) {
+          console.error('Failed to parse pagination data:', e);
+          return null;
+      }
+  }
 
-      // Store current page publications
-      const rows = table.querySelectorAll('.publications-tbody tr');
-      const currentPagePublications = [];
-      
-      rows.forEach(row => {
+  /**
+   * Snapshot this table's rows (current page only) for client-side sorting.
+   */
+  function readPublications(table) {
+      const publications = [];
+
+      table.querySelectorAll('.publications-tbody tr').forEach(row => {
           const titleEl = row.querySelector('.scholar-publication-title');
           const yearEl = row.querySelector('.publication-year');
           const citationsEl = row.querySelector('.publication-citations');
-          
+
           if (titleEl && yearEl && citationsEl) {
-              currentPagePublications.push({
+              publications.push({
                   title: titleEl.textContent.trim(),
-                  year: parseInt(yearEl.getAttribute('data-year') || '0'),
-                  citations: parseInt(citationsEl.getAttribute('data-citations') || '0'),
-                  element: row.cloneNode(true) // Store the full row element
+                  year: parseInt(yearEl.getAttribute('data-year'), 10) || 0,
+                  citations: parseInt(citationsEl.getAttribute('data-citations'), 10) || 0,
+                  element: row.cloneNode(true)
               });
           }
       });
 
-      // For client-side sorting, we'll work with current page data
-      // In a full implementation, you'd want to fetch all data via AJAX
-      allPublications = currentPagePublications;
+      return publications;
   }
 
   /**
    * Initialize pagination click handlers
    */
   function initPaginationHandlers() {
-      const paginationLinks = document.querySelectorAll('.scholar-pagination a');
-      
-      paginationLinks.forEach(link => {
+      document.querySelectorAll('.scholar-pagination a').forEach(link => {
           link.addEventListener('click', handlePaginationClick);
       });
   }
 
   /**
-   * Handle pagination link clicks
+   * Show a loading state while the browser follows a pagination link.
    */
   function handlePaginationClick(event) {
-      // Let the default behavior handle navigation
-      // but add loading indicator
-      const link = event.currentTarget;
-      const pagination = link.closest('.scholar-pagination');
-      
+      const pagination = event.currentTarget.closest('.scholar-pagination');
       if (pagination) {
           pagination.classList.add('loading');
       }
@@ -116,83 +114,68 @@
   function handleSort(event) {
       const header = event.currentTarget;
       const table = header.closest('table');
+      const state = tableState.get(table);
       const sortBy = header.getAttribute('data-sort');
-      
-      // Determine sort order
-      if (currentSort === sortBy) {
-          currentOrder = currentOrder === 'desc' ? 'asc' : 'desc';
-      } else {
-          currentOrder = 'desc'; // Default to descending for new sorts
-          currentSort = sortBy;
-      }
 
-      // Update visual indicators
-      updateSortIndicators(table, header, currentOrder);
-      
-      // For client-side sorting (current page only)
-      sortCurrentPage(table, sortBy, currentOrder);
-      
-      // Update accessibility
-      updateAriaLabel(header, sortBy, currentOrder);
-
-      // Reset to page 1 when sorting changes (by updating URL). Read the
-      // page param straight from this table's own profile container so
-      // multiple embedded profiles on one page don't clobber each other.
-      updateURLWithSort(sortBy, currentOrder, getPageArg(table));
-  }
-
-  /**
-   * Get the pagination query-string param for a specific table's profile.
-   */
-  function getPageArg(table) {
-      const profile = table && table.closest('.scholar-profile');
-      const paginationDataAttr = profile && profile.getAttribute('data-pagination');
-      if (!paginationDataAttr) {
-          return 'scholar_page';
-      }
-      try {
-          return JSON.parse(paginationDataAttr).page_arg || 'scholar_page';
-      } catch (e) {
-          return 'scholar_page';
-      }
-  }
-
-  /**
-   * Update URL with sort parameters and reset to page 1
-   */
-  function updateURLWithSort(sortBy, sortOrder, pageArg) {
-      const url = new URL(window.location);
-
-      // Update sort parameters
-      const params = new URLSearchParams(url.search);
-      params.set('scholar_sort_by', sortBy);
-      params.set('scholar_sort_order', sortOrder);
-      // Only reset this table's own page param - other embedded profiles
-      // on the same page have their own scholar_page_* param to preserve.
-      params.delete(pageArg || 'scholar_page');
-      
-      // Update URL without page reload
-      const newURL = url.pathname + '?' + params.toString();
-      window.history.replaceState({}, '', newURL);
-      
-      // For full implementation, you'd reload the page or fetch new data via AJAX
-      // For now, we'll show a message that a page reload is needed for full sorting
-      showSortMessage();
-  }
-
-  /**
-   * Show message about sorting across all pages
-   */
-  function showSortMessage() {
-      const table = document.querySelector('.scholar-publications-table');
-      if (!table || !currentPaginationData || currentPaginationData.total_pages <= 1) {
+      if (!state || !SORT_FIELDS.includes(sortBy)) {
           return;
       }
 
-      // Create and show a temporary message
+      // Same column toggles the order; a new column starts descending.
+      if (state.sortBy === sortBy) {
+          state.order = state.order === 'desc' ? 'asc' : 'desc';
+      } else {
+          state.sortBy = sortBy;
+          state.order = 'desc';
+      }
+
+      updateSortIndicators(table, header, state.order);
+      sortTable(table, state);
+      updateAriaLabel(header, sortBy, state.order);
+
+      // Remember the sort in the URL (the shortcode applies it to all pages
+      // on the next load) and reset only this table's own page param.
+      const pageArg = (state.pagination && state.pagination.page_arg) || 'scholar_page';
+      updateURLWithSort(sortBy, state.order, pageArg);
+      showSortMessage(table, state);
+  }
+
+  /**
+   * Update URL with sort parameters and reset this table to page 1
+   */
+  function updateURLWithSort(sortBy, sortOrder, pageArg) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('scholar_sort_by', sortBy);
+      url.searchParams.set('scholar_sort_order', sortOrder);
+      // Other embedded profiles keep their own scholar_page_* param.
+      url.searchParams.delete(pageArg);
+
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+  }
+
+  /**
+   * Tell the visitor that only the current page was re-ordered and that a
+   * reload sorts every page (the URL now carries the sort parameters).
+   */
+  function showSortMessage(table, state) {
+      if (!state.pagination || state.pagination.total_pages <= 1) {
+          return;
+      }
+
+      const container = table.parentNode;
+      const existing = container.querySelector('.scholar-sort-message');
+      if (existing) {
+          existing.remove();
+      }
+
       const message = document.createElement('div');
       message.className = 'scholar-sort-message';
-      message.innerHTML = '📄 Sorting applied to current page. <a href="' + window.location.href + '">Refresh page</a> to sort all publications.';
+      // Built with DOM nodes, not innerHTML: the URL comes from the address
+      // bar and must never be parsed as markup.
+      const refreshLink = document.createElement('a');
+      refreshLink.href = window.location.href;
+      refreshLink.textContent = 'Refresh page';
+      message.append('📄 Sorting applied to current page. ', refreshLink, ' to sort all publications.');
       message.style.cssText = `
           background: #e7f3ff;
           border: 1px solid #2271b1;
@@ -203,27 +186,18 @@
           color: #2271b1;
       `;
 
-      // Insert after publications header
-      const publicationsHeader = document.querySelector('.scholar-publications-header');
-      if (publicationsHeader) {
-          publicationsHeader.parentNode.insertBefore(message, publicationsHeader.nextSibling);
-          
-          // Auto-remove after 5 seconds
-          setTimeout(() => {
-              if (message.parentNode) {
-                  message.parentNode.removeChild(message);
-              }
-          }, 5000);
-      }
+      container.insertBefore(message, table);
+
+      setTimeout(() => {
+          message.remove();
+      }, 5000);
   }
 
   /**
    * Update visual sort indicators
    */
   function updateSortIndicators(table, activeHeader, order) {
-      // Clear all existing indicators
-      const allHeaders = table.querySelectorAll('th.sortable');
-      allHeaders.forEach(header => {
+      table.querySelectorAll('th.sortable').forEach(header => {
           header.classList.remove('sorted-asc', 'sorted-desc');
           const arrow = header.querySelector('.sort-arrow');
           if (arrow) {
@@ -231,7 +205,6 @@
           }
       });
 
-      // Set indicator for active header
       activeHeader.classList.add(order === 'asc' ? 'sorted-asc' : 'sorted-desc');
       const arrow = activeHeader.querySelector('.sort-arrow');
       if (arrow) {
@@ -240,86 +213,57 @@
   }
 
   /**
-   * Update ARIA label for accessibility
+   * Update ARIA label for accessibility: describes what the next activation does.
    */
   function updateAriaLabel(header, sortBy, currentOrder) {
       const nextOrder = currentOrder === 'desc' ? 'ascending' : 'descending';
-      const sortLabel = getSortLabel(sortBy);
-      header.setAttribute('aria-label', `Sort by ${sortLabel} (${nextOrder})`);
+      header.setAttribute('aria-label', `Sort by ${sortBy} (${nextOrder})`);
   }
 
   /**
-   * Get human-readable sort label
+   * Compare two publications. Matches Google Scholar (and the shortcode's
+   * server-side sort) with secondary sorting:
+   * - Sort by year → secondary sort by citations (descending)
+   * - Sort by citations → secondary sort by year (descending)
    */
-  function getSortLabel(sortBy) {
-      const labels = {
-          'title': 'title',
-          'year': 'year',
-          'citations': 'citations'
-      };
-      return labels[sortBy] || sortBy;
+  function comparePublications(a, b, sortBy, order) {
+      let valueA = a[sortBy];
+      let valueB = b[sortBy];
+
+      if (sortBy === 'title') {
+          valueA = valueA.toLowerCase();
+          valueB = valueB.toLowerCase();
+      }
+
+      if (valueA !== valueB) {
+          if (order === 'asc') {
+              return valueA < valueB ? -1 : 1;
+          }
+          return valueA > valueB ? -1 : 1;
+      }
+
+      if (sortBy === 'year') {
+          return b.citations - a.citations;
+      }
+      if (sortBy === 'citations') {
+          return b.year - a.year;
+      }
+      return 0;
   }
 
   /**
-   * Sort the current page publications
-   * Matches Google Scholar behavior with secondary sorting:
-   * - Sort by year → secondary sort by citations
-   * - Sort by citations → secondary sort by year
+   * Re-order this table's rows (current page only).
    */
-  function sortCurrentPage(table, sortBy, order) {
+  function sortTable(table, state) {
       const tbody = table.querySelector('.publications-tbody');
-      if (!tbody || allPublications.length === 0) return;
+      if (!tbody || state.publications.length === 0) {
+          return;
+      }
 
-      // Sort the stored publications data
-      const sortedPublications = [...allPublications].sort((a, b) => {
-          let valueA = a[sortBy];
-          let valueB = b[sortBy];
+      const sorted = [...state.publications].sort((a, b) => comparePublications(a, b, state.sortBy, state.order));
 
-          if (sortBy === 'title') {
-              valueA = valueA.toLowerCase();
-              valueB = valueB.toLowerCase();
-          }
+      tbody.replaceChildren(...sorted.map(pub => pub.element.cloneNode(true)));
 
-          // Compare primary field
-          let comparison = 0;
-          if (valueA !== valueB) {
-              if (order === 'asc') {
-                  comparison = valueA < valueB ? -1 : 1;
-              } else {
-                  comparison = valueA > valueB ? -1 : 1;
-              }
-          }
-
-          // If primary fields are equal, apply secondary sort (matching Google Scholar)
-          if (comparison === 0) {
-              if (sortBy === 'year') {
-                  // When sorting by year, secondary sort by citations (descending)
-                  comparison = b.citations - a.citations;
-              } else if (sortBy === 'citations') {
-                  // When sorting by citations, secondary sort by year (descending)
-                  comparison = b.year - a.year;
-              }
-          }
-
-          return comparison;
-      });
-
-      // Clear current tbody
-      tbody.innerHTML = '';
-
-      // Add sorted rows
-      sortedPublications.forEach(pub => {
-          tbody.appendChild(pub.element.cloneNode(true));
-      });
-
-      // Add visual feedback
-      addSortFeedback(table);
-  }
-
-  /**
-   * Add visual feedback after sorting
-   */
-  function addSortFeedback(table) {
       table.classList.add('sorting-updated');
       setTimeout(() => {
           table.classList.remove('sorting-updated');
@@ -327,34 +271,38 @@
   }
 
   /**
-   * Initialize URL-based sorting on page load
+   * Show the sort indicators for a sort that came in via the URL (the
+   * shortcode already rendered the rows in that order).
    */
   function initURLBasedSorting() {
       const params = new URLSearchParams(window.location.search);
       const sortBy = params.get('scholar_sort_by');
-      const sortOrder = params.get('scholar_sort_order') || 'desc';
+      const sortOrder = params.get('scholar_sort_order') === 'asc' ? 'asc' : 'desc';
 
-      if (sortBy && ['title', 'year', 'citations'].includes(sortBy)) {
-          const table = document.querySelector('.scholar-publications-table');
-          const header = table?.querySelector(`th[data-sort="${sortBy}"]`);
-          
-          if (header && table) {
-              currentSort = sortBy;
-              currentOrder = sortOrder;
+      if (!SORT_FIELDS.includes(sortBy)) {
+          return;
+      }
+
+      document.querySelectorAll('.scholar-publications-table[data-sortable="true"]').forEach(table => {
+          const header = table.querySelector(`th[data-sort="${sortBy}"]`);
+          const state = tableState.get(table);
+          if (header && state) {
+              state.sortBy = sortBy;
+              state.order = sortOrder;
               updateSortIndicators(table, header, sortOrder);
               updateAriaLabel(header, sortBy, sortOrder);
           }
-      }
+      });
   }
 
   /**
    * Add pagination loading states
    */
   function initPaginationLoadingStates() {
-      const paginationWrapper = document.querySelector('.scholar-pagination-wrapper');
-      if (!paginationWrapper) return;
+      if (!document.querySelector('.scholar-pagination-wrapper')) {
+          return;
+      }
 
-      // Add CSS for loading state
       const style = document.createElement('style');
       style.textContent = `
           .scholar-pagination.loading {

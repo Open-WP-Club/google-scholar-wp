@@ -710,7 +710,6 @@ HTML;
         $settings = $this->createSettingsWithoutConstructor();
         $reflection = new \ReflectionClass($settings);
         $method = $reflection->getMethod('revoke_sync_credentials');
-        $method->setAccessible(true);
         $method->invoke($settings, 7);
 
         $remaining = \WP_Application_Passwords::get_user_application_passwords(7);
@@ -737,9 +736,239 @@ HTML;
         $settings = $this->createSettingsWithoutConstructor();
         $reflection = new \ReflectionClass($settings);
         $method = $reflection->getMethod('get_sync_credentials');
-        $method->setAccessible(true);
         $result = $method->invoke($settings, 3);
 
         $this->assertSame([], $result);
+    }
+
+    // ==========================================
+    // admin-post handlers (terminate() replaced by an exception)
+    // ==========================================
+
+    private function createTerminatingSettings(): TerminatingSettings
+    {
+        return (new \ReflectionClass(TerminatingSettings::class))->newInstanceWithoutConstructor();
+    }
+
+    /**
+     * Stub the WordPress pieces every handler touches and capture the
+     * redirect's query args.
+     */
+    private function stubHandlerEnvironment(array $options, array &$redirectArgs, array &$deleted, array &$updated): void
+    {
+        Functions\when('current_user_can')->justReturn(true);
+        Functions\when('wp_verify_nonce')->justReturn(true);
+        Functions\when('wp_unslash')->returnArg();
+        Functions\when('__')->returnArg();
+        Functions\when('esc_html__')->returnArg();
+        Functions\when('admin_url')->justReturn('http://example.test/wp-admin/options-general.php');
+        Functions\when('add_query_arg')->alias(function ($args) use (&$redirectArgs) {
+            $redirectArgs = $args;
+            return 'http://example.test/redirect';
+        });
+        Functions\when('wp_safe_redirect')->justReturn(true);
+        Functions\when('wp_date')->justReturn('2026-12-27 12:00:00');
+        Functions\when('add_action')->justReturn(true);
+        Functions\when('add_filter')->justReturn(true);
+        Functions\when('get_option')->alias(function ($name, $default = false) use ($options) {
+            return $name === 'scholar_profile_settings' ? $options : $default;
+        });
+        Functions\when('update_option')->alias(function ($name, $value) use (&$updated) {
+            $updated[$name] = $value;
+            return true;
+        });
+        Functions\when('delete_option')->alias(function ($name) use (&$deleted) {
+            $deleted[] = $name;
+            return true;
+        });
+    }
+
+    public function test_manual_refresh_success_clears_backoff_and_error_details(): void
+    {
+        // Regression: a successful manual refresh left next_retry behind,
+        // so the next scheduled update was still skipped.
+        $redirectArgs = $deleted = $updated = [];
+        $this->stubHandlerEnvironment(
+            ['profile_id' => 'ABCDEFGHIJKL', 'update_method' => 'server'],
+            $redirectArgs,
+            $deleted,
+            $updated
+        );
+        $html = '<html><body><div id="gsc_prf"><div id="gsc_prf_in">Jane Doe</div></div>'
+            . '<table><tr class="gsc_a_tr"><td><a class="gsc_a_at" href="/p1">Paper</a></td></tr></table></body></html>';
+        Functions\when('wp_remote_get')->justReturn(['body' => $html]);
+        Functions\when('wp_remote_retrieve_response_code')->justReturn(200);
+        Functions\when('wp_remote_retrieve_body')->justReturn($html);
+        Functions\when('usleep')->justReturn(null);
+
+        $_POST = ['scholar_refresh_nonce' => 'nonce'];
+        try {
+            $this->createTerminatingSettings()->handle_manual_refresh();
+            $this->fail('Handler should terminate after redirecting');
+        } catch (TerminatedException $e) {
+            // expected
+        } finally {
+            $_POST = [];
+        }
+
+        $this->assertSame('success', $redirectArgs['refresh']);
+        $this->assertContains('scholar_profile_next_retry', $deleted);
+        $this->assertContains('scholar_profile_last_error_details', $deleted);
+        $this->assertSame('Jane Doe', $updated['scholar_profile_data']['name']);
+    }
+
+    public function test_manual_refresh_without_profile_does_not_start_cooldown(): void
+    {
+        $redirectArgs = $deleted = $updated = [];
+        $this->stubHandlerEnvironment(['profile_id' => '', 'update_method' => 'server'], $redirectArgs, $deleted, $updated);
+
+        $_POST = ['scholar_refresh_nonce' => 'nonce'];
+        try {
+            $this->createTerminatingSettings()->handle_manual_refresh();
+        } catch (TerminatedException $e) {
+            // expected
+        } finally {
+            $_POST = [];
+        }
+
+        $this->assertSame('no_profile_id', $redirectArgs['message']);
+        $this->assertArrayNotHasKey('scholar_profile_last_manual_refresh', $updated);
+    }
+
+    public function test_settings_validation_error_is_not_html_escaped_before_display(): void
+    {
+        // The settings view escapes messages itself; escaping here too
+        // displayed literal "&quot;" around the rejected ID.
+        $redirectArgs = $deleted = $updated = [];
+        $this->stubHandlerEnvironment([], $redirectArgs, $deleted, $updated);
+        Functions\when('esc_html__')->alias(function ($text) {
+            return htmlspecialchars($text, ENT_QUOTES);
+        });
+        Functions\when('esc_html')->alias(function ($text) {
+            return htmlspecialchars($text, ENT_QUOTES);
+        });
+
+        $_POST = [
+            'scholar_settings_nonce' => 'nonce',
+            'scholar_profile_settings' => ['profile_id' => 'ABCDEFGHIJKL', 'profile_ids' => "bad id!"],
+        ];
+        try {
+            $this->createTerminatingSettings()->handle_form_submission();
+        } catch (TerminatedException $e) {
+            // expected
+        } finally {
+            $_POST = [];
+        }
+
+        $message = urldecode($redirectArgs['settings-error']);
+        $this->assertStringContainsString('"bad id!"', $message);
+        $this->assertStringNotContainsString('&quot;', $message);
+    }
+
+    public function test_sync_script_download_requires_application_passwords(): void
+    {
+        $redirectArgs = $deleted = $updated = [];
+        $this->stubHandlerEnvironment(['profile_id' => 'ABCDEFGHIJKL', 'update_method' => 'browser'], $redirectArgs, $deleted, $updated);
+        $this->setUpSyncCredentialStore();
+        Functions\when('get_current_user_id')->justReturn(1);
+        Functions\when('wp_get_current_user')->justReturn((object) ['ID' => 1, 'user_login' => 'admin']);
+        Functions\when('wp_is_application_passwords_available_for_user')->justReturn(false);
+        Functions\when('esc_html')->returnArg();
+        Functions\when('wp_die')->alias(function ($message) {
+            throw new TerminatedException($message);
+        });
+
+        $_POST = ['scholar_sync_download_nonce' => 'nonce'];
+        try {
+            $this->createTerminatingSettings()->handle_download_sync_script();
+            $this->fail('Download should stop when Application Passwords are unavailable');
+        } catch (TerminatedException $e) {
+            $this->assertStringContainsString('Application Passwords are not available', $e->getMessage());
+        } finally {
+            $_POST = [];
+        }
+
+        $this->assertSame([], \WP_Application_Passwords::get_user_application_passwords(1));
+    }
+
+    public function test_dashboard_widget_measures_age_against_utc_time(): void
+    {
+        // last_update is stored with time(); comparing it with
+        // current_time('timestamp') skewed the age by the site's UTC offset.
+        $settings = $this->createSettingsWithoutConstructor();
+        $lastUpdate = time() - DAY_IN_SECONDS;
+        $this->stubDashboardWidgetEnvironment(
+            ['profile_id' => 'test123ABC'],
+            ['name' => 'Jane', 'citations' => ['total' => 1], 'publications' => []]
+        );
+        Functions\when('get_option')->alias(function ($name, $default = false) use ($lastUpdate) {
+            switch ($name) {
+                case 'scholar_profile_settings':
+                    return ['profile_id' => 'test123ABC'];
+                case 'scholar_profile_data':
+                    return ['name' => 'Jane', 'citations' => ['total' => 1], 'publications' => []];
+                case 'scholar_profile_last_update':
+                    return (string) $lastUpdate;
+            }
+            return $default;
+        });
+        Functions\when('current_time')->justReturn(time() + 10 * HOUR_IN_SECONDS);
+        $captured = null;
+        Functions\when('human_time_diff')->alias(function ($from, $to) use (&$captured) {
+            $captured = [$from, $to];
+            return '1 day';
+        });
+
+        ob_start();
+        $settings->render_dashboard_widget();
+        ob_end_clean();
+
+        $this->assertSame($lastUpdate, $captured[0]);
+        $this->assertEqualsWithDelta(time(), $captured[1], 5);
+    }
+
+    public function test_import_error_message_reads_details_of_the_failed_additional_profile(): void
+    {
+        $settings = $this->createSettingsWithoutConstructor();
+        Functions\when('__')->returnArg();
+        Functions\when('esc_html__')->returnArg();
+        Functions\when('esc_html')->returnArg();
+        Functions\when('wp_unslash')->returnArg();
+        Functions\when('get_option')->alias(function ($name, $default = false) {
+            if ($name === 'scholar_profile_settings') {
+                return ['profile_id' => 'DEFAULTID123'];
+            }
+            if ($name === 'scholar_profile_profiles_index') {
+                return ['EXTRAPROFILE1'];
+            }
+            if ($name === 'scholar_profile_profile_' . md5('EXTRAPROFILE1')) {
+                return ['last_error_details' => ['type' => 'profile_private', 'user_message' => 'Extra profile is private.']];
+            }
+            if ($name === 'scholar_profile_last_error_details') {
+                return ['type' => 'blocked_access', 'user_message' => 'Default profile error.'];
+            }
+            return $default;
+        });
+
+        $method = new \ReflectionMethod(Settings::class, 'get_import_error_message');
+        $message = $method->invoke($settings, ['import' => 'failed', 'error_type' => 'x', 'profile' => 'EXTRAPROFILE1']);
+
+        $this->assertStringContainsString('Extra profile is private.', $message);
+        $this->assertStringNotContainsString('Default profile error.', $message);
+    }
+}
+
+class TerminatedException extends \RuntimeException
+{
+}
+
+/**
+ * Settings whose request-ending terminate() throws instead of exiting.
+ */
+class TerminatingSettings extends Settings
+{
+    protected function terminate(): void
+    {
+        throw new TerminatedException('terminated');
     }
 }

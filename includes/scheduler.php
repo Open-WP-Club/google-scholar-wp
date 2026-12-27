@@ -66,10 +66,14 @@ class Scheduler
     wp_clear_scheduled_hook($this->hook);
   }
 
+  /**
+   * Register every frequency the settings page offers, not just the one
+   * currently selected: an event that's already scheduled with a previous
+   * recurrence can't be rescheduled by WP-Cron once its schedule vanishes.
+   */
   public function add_schedules($schedules)
   {
-    $options = get_option('scholar_profile_settings');
-    $frequency = isset($options['update_frequency']) ? $options['update_frequency'] : 'weekly';
+    $schedules = is_array($schedules) ? $schedules : array();
 
     $intervals = array(
       'daily' => array(
@@ -90,16 +94,15 @@ class Scheduler
       )
     );
 
-    if (isset($intervals[$frequency]) && !isset($schedules[$frequency])) {
-      $schedules[$frequency] = $intervals[$frequency];
-    }
-
-    return $schedules;
+    // Core (or another plugin) may already define some of these.
+    return $schedules + $intervals;
   }
 
   public function update_profile()
   {
     $options = get_option('scholar_profile_settings');
+    $options = is_array($options) ? $options : array();
+    $options['profile_id'] = $options['profile_id'] ?? '';
 
     // activate()/reschedule() remove the cron event in Browser mode, but an
     // event may already be executing when the setting changes. Never let
@@ -145,7 +148,7 @@ class Scheduler
 
     $data = $scraper->scrape($profile_id);
 
-    if ($data && Scraper::validate_scraped_data($data)) {
+    if ($data && Scraper::validate_scraped_data($data, $previous_data)) {
       // Store the new data
       ProfileStore::set_data($profile_id, $data, $options['profile_id']);
       ProfileStore::set_meta($profile_id, 'last_update', time(), $options['profile_id']);
@@ -303,7 +306,7 @@ class Scheduler
             $error_summary .= ' - persistent rate limiting from Google Scholar';
             break;
           default:
-            $error_summary .= ' - ' . $error_details['message'];
+            $error_summary .= ' - ' . ($error_details['message'] ?? 'unknown error');
             break;
         }
       }

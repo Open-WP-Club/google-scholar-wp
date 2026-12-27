@@ -2,6 +2,10 @@
 
 namespace WPScholar;
 
+if (!defined('ABSPATH')) {
+  exit; // Exit if accessed directly
+}
+
 class Shortcode
 {
   private $seo_handler;
@@ -21,6 +25,38 @@ class Shortcode
   protected function page_arg_for(string $profile_id, string $default_profile_id): string
   {
     return $profile_id === $default_profile_id ? 'scholar_page' : 'scholar_page_' . substr(md5($profile_id), 0, 8);
+  }
+
+  /**
+   * Display toggles default to on when the option was never saved
+   * (e.g. a site upgraded from a version that predates the setting).
+   */
+  private function is_shown($options, string $key): bool
+  {
+    return !empty(is_array($options) && array_key_exists($key, $options) ? $options[$key] : '1');
+  }
+
+  /**
+   * The sort to apply: ?scholar_sort_by/&scholar_sort_order when valid,
+   * otherwise the shortcode's sort_by/sort_order attributes.
+   *
+   * @return array{0: string, 1: string} [sort_by ('' for none), sort_order]
+   */
+  protected function resolve_sort(array $atts): array
+  {
+    $valid = array('title', 'year', 'citations');
+
+    // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display preference, whitelisted below.
+    $requested = isset($_GET['scholar_sort_by']) && is_string($_GET['scholar_sort_by']) ? $_GET['scholar_sort_by'] : '';
+    if (in_array($requested, $valid, true)) {
+      // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- compared against a fixed value only.
+      $order = isset($_GET['scholar_sort_order']) && $_GET['scholar_sort_order'] === 'asc' ? 'asc' : 'desc';
+      return array($requested, $order);
+    }
+
+    $sort_by = in_array($atts['sort_by'] ?? '', $valid, true) ? $atts['sort_by'] : '';
+    $order = strtolower((string) ($atts['sort_order'] ?? 'desc')) === 'asc' ? 'asc' : 'desc';
+    return array($sort_by, $order);
   }
 
   public function render_profile($atts)
@@ -49,6 +85,7 @@ class Shortcode
     ), $atts, 'scholar_profile');
 
     $options = get_option('scholar_profile_settings', array());
+    $options = is_array($options) ? $options : array();
     $default_profile_id = $options['profile_id'] ?? '';
     $profile_id = ProfileStore::normalize_id($atts['profile_id']);
     $profile_id = $profile_id !== '' ? $profile_id : $default_profile_id;
@@ -84,9 +121,11 @@ class Shortcode
     // Check if data is stale and should show a warning
     $show_stale_warning = $is_data_stale && ($data_status['status'] === 'stale' || $data_status['status'] === 'error');
 
-    // Apply sorting if specified
-    if (!empty($atts['sort_by']) && !empty($data['publications'])) {
-      $data['publications'] = $this->sort_publications($data['publications'], $atts['sort_by'], $atts['sort_order']);
+    // Apply sorting: a visitor's choice from the table headers (carried in
+    // the URL by scholar-sorting.js) overrides the shortcode's default.
+    list($sort_by, $sort_order) = $this->resolve_sort($atts);
+    if ($sort_by !== '' && !empty($data['publications'])) {
+      $data['publications'] = $this->sort_publications($data['publications'], $sort_by, $sort_order);
     }
 
     // Get current page from URL parameter
@@ -96,7 +135,7 @@ class Shortcode
 
     // Calculate pagination
     $total_publications = count($data['publications']);
-    $total_pages = ceil($total_publications / $per_page);
+    $total_pages = max(1, (int) ceil($total_publications / $per_page));
     $current_page = min($current_page, $total_pages); // Ensure current page doesn't exceed total
 
     // Slice publications for current page
@@ -305,7 +344,7 @@ class Shortcode
 
   protected function render_header($data, $options)
   {
-    if (!$options['show_info']) {
+    if (!$this->is_shown($options, 'show_info')) {
       return;
     }
 
@@ -314,7 +353,7 @@ class Shortcode
                 <div class="scholar-profile-header">';
 
     // Avatar with fallback handling
-    if ($options['show_avatar'] && !empty($data['avatar'])) {
+    if ($this->is_shown($options, 'show_avatar') && !empty($data['avatar'])) {
       // Verify avatar URL is still valid
       $avatar_url = $data['avatar'];
       echo '<div class="scholar-avatar">
@@ -326,7 +365,7 @@ class Shortcode
 
     // Basic info with name moved here
     echo '<div class="scholar-profile-details">
-                <h1>' . esc_html($data['name']) . '</h1>';
+                <h2 class="scholar-profile-name">' . esc_html($data['name']) . '</h2>';
 
     if (!empty($data['affiliation'])) {
       echo '<div class="scholar-affiliation">' . esc_html($data['affiliation']) . '</div>';
@@ -339,10 +378,10 @@ class Shortcode
                   <div class="scholar-fields">';
       foreach ($data['interests'] as $interest) {
         if (is_array($interest) && !empty($interest['url'])) {
-          echo '<a href="' . esc_url($interest['url']) . '" class="scholar-field" target="_blank" rel="noopener noreferrer">' . esc_html($interest['text']) . '</a>';
+          echo '<a href="' . esc_url($interest['url']) . '" class="scholar-field" target="_blank" rel="noopener noreferrer">' . esc_html($interest['text'] ?? '') . '</a>';
         } else {
           // Fallback for old data format
-          echo '<span class="scholar-field">' . esc_html(is_array($interest) ? $interest['text'] : $interest) . '</span>';
+          echo '<span class="scholar-field">' . esc_html(is_array($interest) ? ($interest['text'] ?? '') : $interest) . '</span>';
         }
       }
       echo '</div></div>';
@@ -353,7 +392,7 @@ class Shortcode
 
   protected function render_publications($data, $options, $paged_publications, $current_page, $total_pages, $per_page, $profile_id = '', $default_profile_id = '')
   {
-    if (!$options['show_publications']) {
+    if (!$this->is_shown($options, 'show_publications')) {
       return;
     }
 
@@ -403,15 +442,15 @@ class Shortcode
     echo '<table class="scholar-publications-table" data-sortable="true">
                 <thead>
                     <tr>
-                        <th class="publication-title sortable" data-sort="title" tabindex="0" role="button" aria-label="' . esc_html__('Sort by title', 'google-scholar-wp') . '">
+                        <th class="publication-title sortable" data-sort="title" tabindex="0" role="button" aria-label="' . esc_attr__('Sort by title', 'google-scholar-wp') . '">
                             <span class="sort-label">' . esc_html__('Title', 'google-scholar-wp') . '</span>
                             <span class="sort-arrow" aria-hidden="true"></span>
                         </th>
-                        <th class="publication-year sortable" data-sort="year" tabindex="0" role="button" aria-label="' . esc_html__('Sort by year', 'google-scholar-wp') . '">
+                        <th class="publication-year sortable" data-sort="year" tabindex="0" role="button" aria-label="' . esc_attr__('Sort by year', 'google-scholar-wp') . '">
                             <span class="sort-label">' . esc_html__('Year', 'google-scholar-wp') . '</span>
                             <span class="sort-arrow" aria-hidden="true"></span>
                         </th>
-                        <th class="publication-citations sortable" data-sort="citations" tabindex="0" role="button" aria-label="' . esc_html__('Sort by citations', 'google-scholar-wp') . '">
+                        <th class="publication-citations sortable" data-sort="citations" tabindex="0" role="button" aria-label="' . esc_attr__('Sort by citations', 'google-scholar-wp') . '">
                             <span class="sort-label">' . esc_html__('Cited by', 'google-scholar-wp') . '</span>
                             <span class="sort-arrow" aria-hidden="true"></span>
                         </th>
@@ -420,6 +459,15 @@ class Shortcode
                 <tbody class="publications-tbody">';
 
     foreach ($paged_publications as $pub) {
+      $pub = array_merge(array(
+        'title' => '',
+        'google_scholar_url' => '',
+        'year' => '',
+        'citations' => 0,
+        'citations_url' => ''
+      ), is_array($pub) ? $pub : array());
+      $citations = (int) $pub['citations'];
+
       echo '<tr>
                 <td class="publication-info">
                     <a href="' . esc_url($pub['google_scholar_url']) . '" 
@@ -438,14 +486,14 @@ class Shortcode
       echo '</td>
                 <td class="publication-year" data-year="' . esc_attr($pub['year']) . '">'
         . esc_html($pub['year']) . '</td>
-                <td class="publication-citations" data-citations="' . esc_attr($pub['citations']) . '">';
+                <td class="publication-citations" data-citations="' . esc_attr($citations) . '">';
 
-      if ($pub['citations'] > 0 && !empty($pub['citations_url'])) {
+      if ($citations > 0 && !empty($pub['citations_url'])) {
         echo '<a href="' . esc_url($pub['citations_url']) . '" 
                      target="_blank" rel="noopener noreferrer">'
-          . number_format($pub['citations']) . '</a>';
+          . esc_html(number_format_i18n($citations)) . '</a>';
       } else {
-        echo intval($pub['citations']);
+        echo (int) $citations;
       }
 
       echo '</td></tr>';
@@ -467,13 +515,13 @@ class Shortcode
     $page_arg = $this->page_arg_for($profile_id, $default_profile_id);
     $base_url = remove_query_arg($page_arg);
 
-    echo '<nav class="scholar-pagination" role="navigation" aria-label="' . esc_html__('Publications pagination', 'google-scholar-wp') . '">
+    echo '<nav class="scholar-pagination" role="navigation" aria-label="' . esc_attr__('Publications pagination', 'google-scholar-wp') . '">
             <div class="scholar-pagination-wrapper">';
 
     // Previous button
     if ($current_page > 1) {
       $prev_url = add_query_arg($page_arg, $current_page - 1, $base_url);
-      echo '<a href="' . esc_url($prev_url) . '" class="scholar-pagination-btn scholar-pagination-prev" aria-label="' . esc_html__('Previous page', 'google-scholar-wp') . '">
+      echo '<a href="' . esc_url($prev_url) . '" class="scholar-pagination-btn scholar-pagination-prev" aria-label="' . esc_attr__('Previous page', 'google-scholar-wp') . '">
                 <span aria-hidden="true">‹</span>
                 <span class="scholar-pagination-text">' . esc_html__('Previous', 'google-scholar-wp') . '</span>
             </a>';
@@ -493,7 +541,7 @@ class Shortcode
     // First page + ellipsis if needed
     if ($start_page > 1) {
       $first_url = add_query_arg($page_arg, 1, $base_url);
-      echo '<a href="' . esc_url($first_url) . '" class="scholar-pagination-number" aria-label="' . esc_html__('Go to page 1', 'google-scholar-wp') . '">1</a>';
+      echo '<a href="' . esc_url($first_url) . '" class="scholar-pagination-number" aria-label="' . esc_attr__('Go to page 1', 'google-scholar-wp') . '">1</a>';
 
       if ($start_page > 2) {
         echo '<span class="scholar-pagination-ellipsis" aria-hidden="true">…</span>';
@@ -504,11 +552,11 @@ class Shortcode
     for ($page = $start_page; $page <= $end_page; $page++) {
       if ($page == $current_page) {
         // translators: %d is the page number
-        echo '<span class="scholar-pagination-number current" aria-current="page" aria-label="' . sprintf(esc_html__('Page %d, current page', 'google-scholar-wp'), (int) $page) . '">' . (int) $page . '</span>';
+        echo '<span class="scholar-pagination-number current" aria-current="page" aria-label="' . sprintf(esc_attr__('Page %d, current page', 'google-scholar-wp'), (int) $page) . '">' . (int) $page . '</span>';
       } else {
         $page_url = add_query_arg($page_arg, $page, $base_url);
         // translators: %d is the page number
-        echo '<a href="' . esc_url($page_url) . '" class="scholar-pagination-number" aria-label="' . sprintf(esc_html__('Go to page %d', 'google-scholar-wp'), (int) $page) . '">' . (int) $page . '</a>';
+        echo '<a href="' . esc_url($page_url) . '" class="scholar-pagination-number" aria-label="' . sprintf(esc_attr__('Go to page %d', 'google-scholar-wp'), (int) $page) . '">' . (int) $page . '</a>';
       }
     }
 
@@ -520,7 +568,7 @@ class Shortcode
 
       $last_url = add_query_arg($page_arg, $total_pages, $base_url);
       // translators: %d is the last page number
-      echo '<a href="' . esc_url($last_url) . '" class="scholar-pagination-number" aria-label="' . sprintf(esc_html__('Go to page %d', 'google-scholar-wp'), (int) $total_pages) . '">' . (int) $total_pages . '</a>';
+      echo '<a href="' . esc_url($last_url) . '" class="scholar-pagination-number" aria-label="' . sprintf(esc_attr__('Go to page %d', 'google-scholar-wp'), (int) $total_pages) . '">' . (int) $total_pages . '</a>';
     }
 
     echo '</div>';
@@ -528,7 +576,7 @@ class Shortcode
     // Next button
     if ($current_page < $total_pages) {
       $next_url = add_query_arg($page_arg, $current_page + 1, $base_url);
-      echo '<a href="' . esc_url($next_url) . '" class="scholar-pagination-btn scholar-pagination-next" aria-label="' . esc_html__('Next page', 'google-scholar-wp') . '">
+      echo '<a href="' . esc_url($next_url) . '" class="scholar-pagination-btn scholar-pagination-next" aria-label="' . esc_attr__('Next page', 'google-scholar-wp') . '">
                 <span class="scholar-pagination-text">' . esc_html__('Next', 'google-scholar-wp') . '</span>
                 <span aria-hidden="true">›</span>
             </a>';
@@ -545,15 +593,17 @@ class Shortcode
   protected function render_metrics($data)
   {
     // Check if citations data exists and has meaningful values
-    if (
-      empty($data['citations']) ||
-      ($data['citations']['total'] === 0 &&
-        $data['citations']['h_index'] === 0 &&
-        $data['citations']['i10_index'] === 0 &&
-        $data['citations']['since_2019'] === 0 &&
-        $data['citations']['h_index_2019'] === 0 &&
-        $data['citations']['i10_index_2019'] === 0)
-    ) {
+    if (empty($data['citations']) || !is_array($data['citations'])) {
+      return;
+    }
+
+    $metrics = array();
+    foreach (array('total', 'h_index', 'i10_index', 'since_2019', 'h_index_2019', 'i10_index_2019') as $key) {
+      $metrics[$key] = (int) ($data['citations'][$key] ?? 0);
+    }
+
+    // Nothing worth showing for a profile without any citations yet.
+    if (array_sum($metrics) === 0) {
       return;
     }
 
@@ -573,18 +623,18 @@ class Shortcode
                     <tbody>
                         <tr>
                             <td>' . esc_html__('Citations', 'google-scholar-wp') . '</td>
-                            <td>' . number_format($data['citations']['total']) . '</td>
-                            <td>' . number_format($data['citations']['since_2019']) . '</td>
+                            <td>' . esc_html(number_format_i18n($metrics['total'])) . '</td>
+                            <td>' . esc_html(number_format_i18n($metrics['since_2019'])) . '</td>
                         </tr>
                         <tr>
                             <td>h-index</td>
-                            <td>' . esc_html($data['citations']['h_index']) . '</td>
-                            <td>' . esc_html($data['citations']['h_index_2019']) . '</td>
+                            <td>' . esc_html($metrics['h_index']) . '</td>
+                            <td>' . esc_html($metrics['h_index_2019']) . '</td>
                         </tr>
                         <tr>
                             <td>i10-index</td>
-                            <td>' . esc_html($data['citations']['i10_index']) . '</td>
-                            <td>' . esc_html($data['citations']['i10_index_2019']) . '</td>
+                            <td>' . esc_html($metrics['i10_index']) . '</td>
+                            <td>' . esc_html($metrics['i10_index_2019']) . '</td>
                         </tr>
                     </tbody>
                 </table>
@@ -594,7 +644,7 @@ class Shortcode
 
   protected function render_coauthors($data, $options)
   {
-    if (!$options['show_coauthors'] || empty($data['coauthors'])) {
+    if (!$this->is_shown($options, 'show_coauthors') || empty($data['coauthors'])) {
       return;
     }
 

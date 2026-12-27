@@ -257,4 +257,46 @@ class SEOTest extends TestCase
         $this->assertStringContainsString('"@type":"Person"', $output);
         $this->assertStringNotContainsString('"@type":"ItemList"', $output);
     }
+
+    public function test_structured_data_cannot_break_out_of_script_tag(): void
+    {
+        $seo = new \WPScholar\SEO();
+        $callback = null;
+        Functions\when('add_action')->alias(function ($hook, $cb) use (&$callback) {
+            if ($hook === 'wp_footer') {
+                $callback = $cb;
+            }
+        });
+
+        $seo->add_structured_data(['name' => 'Eve <!--</script><script>alert(1)</script>'], []);
+
+        ob_start();
+        $callback();
+        $output = ob_get_clean();
+
+        $this->assertSame(1, substr_count($output, '<script'), 'Only the wrapper <script> tag may appear literally');
+        $this->assertSame(1, substr_count($output, '</script'), 'Only the wrapper </script> tag may appear literally');
+        $this->assertSame(1, substr_count($output, '<!--'), 'Only the plugin\'s own HTML comment may appear');
+        // Still valid JSON that decodes back to the original name.
+        preg_match('#<script type="application/ld\+json">\s*(.*?)\s*</script>#s', $output, $m);
+        $this->assertSame('Eve <!--</script><script>alert(1)</script>', json_decode($m[1], true)['name']);
+    }
+
+    public function test_structured_data_registered_once_for_repeated_profile(): void
+    {
+        $seo = new \WPScholar\SEO();
+        $footerCallbacks = 0;
+        Functions\when('add_action')->alias(function ($hook) use (&$footerCallbacks) {
+            if ($hook === 'wp_footer') {
+                $footerCallbacks++;
+            }
+        });
+
+        $data = ['name' => 'Jane', 'affiliation' => 'Uni'];
+        $seo->add_structured_data($data, []);
+        $seo->add_structured_data($data, []);
+        $seo->add_structured_data(['name' => 'John'], []);
+
+        $this->assertSame(2, $footerCallbacks);
+    }
 }

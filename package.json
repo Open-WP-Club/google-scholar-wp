@@ -1,0 +1,19 @@
+{
+  "name": "google-scholar-wp",
+  "private": true,
+  "description": "Build and test tooling for the plugin's JavaScript assets",
+  "license": "GPL-2.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/build-bookmarklet.mjs",
+    "build:check": "node scripts/build-bookmarklet.mjs --check",
+    "test": "node --test \"tests/js/**/*.test.mjs\""
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0",
+    "terser": "^5.51.4"
+  }
+}

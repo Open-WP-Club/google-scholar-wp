@@ -90,4 +90,25 @@ class ProfileStoreTest extends TestCase
             'scholar_profile_consecutive_failures',
         ], $deleted);
     }
+
+    public function test_additional_profile_records_are_not_autoloaded(): void
+    {
+        Functions\when('get_option')->justReturn(array());
+        Functions\when('sanitize_text_field')->returnArg(1);
+        Functions\expect('update_option')
+            ->once()
+            ->with('scholar_profile_profile_' . md5('profileaaaaa'), \Mockery::type('array'), false);
+
+        ProfileStore::set_data('profileaaaaa', array('name' => 'A'), 'defaultprofile');
+    }
+
+    public function test_get_status_returns_default_when_stored_status_is_corrupt(): void
+    {
+        Functions\when('get_option')->justReturn('not-an-array');
+        Functions\when('sanitize_text_field')->returnArg(1);
+
+        $status = ProfileStore::get_status('', '');
+
+        $this->assertSame('unknown', $status['status']);
+    }
 }

@@ -16,7 +16,7 @@ if (!defined('ABSPATH')) {
  */
 class RestApi
 {
-  private const NAMESPACE = 'wp-google-scholar/v1';
+  private const ROUTE_NAMESPACE = 'wp-google-scholar/v1';
 
   /** Error type => HTTP status for process_import() failures not covered by the default. */
   private const ERROR_STATUS_MAP = array(
@@ -34,7 +34,7 @@ class RestApi
 
   public function register_routes(): void
   {
-    register_rest_route(self::NAMESPACE, '/import', array(
+    register_rest_route(self::ROUTE_NAMESPACE, '/import', array(
       'methods' => 'POST',
       'callback' => array($this, 'handle_import'),
       'permission_callback' => array($this, 'check_permission'),
