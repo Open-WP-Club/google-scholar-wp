@@ -148,6 +148,12 @@ class Settings
     // Sanitize and save settings
     $sanitized = $this->sanitize_settings($input, $current_settings);
     update_option($this->option_name, $sanitized);
+    $additional_input = preg_split('/\r\n|\r|\n/', (string) ($input['profile_ids'] ?? ''));
+    ProfileStore::change_default_id(
+      is_array($current_settings) ? ($current_settings['profile_id'] ?? '') : '',
+      $sanitized['profile_id'],
+      $additional_input
+    );
     ProfileStore::set_registered_ids(
       preg_split('/\r\n|\r|\n/', (string) ($input['profile_ids'] ?? '')),
       $sanitized['profile_id']

@@ -721,8 +721,10 @@ class Shortcode
           $value_b = intval($value_b);
           break;
         case 'title':
-          $value_a = strtolower(trim($value_a));
-          $value_b = strtolower(trim($value_b));
+          // strtolower() only folds ASCII, so mixed-case Cyrillic (or any
+          // non-Latin) titles would sort uppercase before lowercase.
+          $value_a = function_exists('mb_strtolower') ? mb_strtolower(trim((string) $value_a), 'UTF-8') : strtolower(trim((string) $value_a));
+          $value_b = function_exists('mb_strtolower') ? mb_strtolower(trim((string) $value_b), 'UTF-8') : strtolower(trim((string) $value_b));
           break;
       }
 

@@ -93,6 +93,66 @@ class ProfileStore
     return $ids;
   }
 
+  /**
+   * The default profile's data lives in unkeyed options, so changing the
+   * primary Profile ID must move it: otherwise the new ID would show (and
+   * be validated against) the old profile's data. An additional profile
+   * promoted to primary brings its record along; a former primary kept in
+   * the additional list keeps its data. Call before set_registered_ids(),
+   * which drops the promoted profile's own record.
+   */
+  public static function change_default_id($old_default_id, $new_default_id, array $additional_ids): void
+  {
+    $old_default_id = self::normalize_id($old_default_id);
+    $new_default_id = self::normalize_id($new_default_id);
+    if ($old_default_id === $new_default_id) {
+      return;
+    }
+
+    $meta_keys = array('last_update', 'consecutive_failures', 'last_error_details', 'next_retry', 'last_manual_refresh');
+
+    $old_record = array();
+    $data = get_option('scholar_profile_data', null);
+    if ($data !== null && $data !== false) {
+      $old_record['data'] = $data;
+    }
+    $status = get_option('scholar_profile_data_status', null);
+    if (is_array($status)) {
+      $old_record['status'] = $status;
+    }
+    foreach ($meta_keys as $key) {
+      $value = get_option('scholar_profile_' . $key, null);
+      if ($value !== null && $value !== false) {
+        $old_record[$key] = $value;
+      }
+    }
+
+    $index = get_option(self::INDEX_OPTION_NAME, array());
+    $was_additional = $new_default_id !== '' && in_array($new_default_id, is_array($index) ? $index : array(), true);
+    $new_record = $was_additional ? self::get_record($new_default_id) : array();
+
+    self::delete_all('');
+
+    if (isset($new_record['data'])) {
+      update_option('scholar_profile_data', $new_record['data']);
+    }
+    if (isset($new_record['status'])) {
+      update_option('scholar_profile_data_status', $new_record['status']);
+    }
+    foreach ($meta_keys as $key) {
+      if (isset($new_record[$key])) {
+        update_option('scholar_profile_' . $key, $new_record[$key]);
+      } else {
+        delete_option('scholar_profile_' . $key);
+      }
+    }
+
+    $keeps_old = $old_default_id !== '' && in_array($old_default_id, array_map(array(self::class, 'normalize_id'), $additional_ids), true);
+    if ($keeps_old && !empty($old_record)) {
+      self::update_record($old_default_id, $old_record);
+    }
+  }
+
   public static function is_registered($profile_id, $default_id = ''): bool
   {
     $profile_id = self::normalize_id($profile_id);

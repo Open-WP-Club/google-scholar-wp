@@ -4,7 +4,7 @@
 
 This is a WordPress plugin that fetches and displays Google Scholar profile information on WordPress websites. The plugin scrapes Google Scholar profiles and displays them using the `[scholar_profile]` shortcode.
 
-**Plugin Version**: 1.8.0
+**Plugin Version**: 1.8.1
 **WordPress Compatibility**: 5.3+ (automated sync needs 5.6+ Application Passwords)
 **PHP Requirements**: 8.2+
 **License**: GPL v2 or later

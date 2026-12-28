@@ -183,6 +183,21 @@ class ShortcodeTest extends TestCase
         $this->assertSame('zebra paper', $sorted[2]['title']);
     }
 
+    public function test_sort_by_title_case_insensitive_cyrillic(): void
+    {
+        $pubs = [
+            ['title' => 'Ядро на системата', 'year' => '2020', 'citations' => 10],
+            ['title' => 'агент за търсене', 'year' => '2020', 'citations' => 20],
+            ['title' => 'Бета версия', 'year' => '2020', 'citations' => 30],
+        ];
+        $sorted = $this->shortcode->public_sort_publications($pubs, 'title', 'asc');
+
+        $this->assertSame(
+            ['агент за търсене', 'Бета версия', 'Ядро на системата'],
+            array_column($sorted, 'title')
+        );
+    }
+
     // --- Sort edge cases ---
 
     public function test_sort_empty_array_unchanged(): void
