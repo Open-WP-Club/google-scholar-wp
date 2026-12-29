@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<ruleset name="google-scholar-wp">
+	<description>Coding standard for google-scholar-wp: the shared Open WP Club rules.</description>
+
+	<file>wp-google-scholar.php</file>
+	<file>includes</file>
+	<file>views</file>
+
+	<rule ref="OpenWPClub"/>
+
+	<rule ref="WordPress.WP.I18n">
+		<properties>
+			<property name="text_domain" type="array">
+				<element value="google-scholar-wp"/>
+			</property>
+		</properties>
+	</rule>
+
+	<rule ref="WordPress.NamingConventions.PrefixAllGlobals">
+		<properties>
+			<property name="prefixes" type="array">
+				<element value="wp_scholar"/>
+				<element value="google_scholar_wp"/>
+			</property>
+		</properties>
+	</rule>
+</ruleset>
