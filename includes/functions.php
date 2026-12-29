@@ -112,6 +112,12 @@ function wp_scholar_deactivate()
 
 function wp_scholar_uninstall()
 {
+  // Keep everything when the site owner chose to keep the data.
+  if ('yes' === get_option('wp_scholar_keep_data')) {
+    return;
+  }
+  delete_option('wp_scholar_keep_data');
+
   // Remove per-profile options for any additional profiles before the
   // default profile's ID (needed to find them) is deleted below.
   $settings = get_option('scholar_profile_settings', array());
