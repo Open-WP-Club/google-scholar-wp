@@ -275,6 +275,16 @@ $cooldown_remaining = $can_refresh ? 0 : ceil(($cooldown_period - $time_since_re
                     </p>
                   </td>
                 </tr>
+                <tr>
+                  <th scope="row"><?php esc_html_e( 'Uninstall', 'google-scholar-wp' ); ?></th>
+                  <td>
+                    <label>
+                      <input type="checkbox" name="wp_scholar_keep_data" value="yes" <?php checked( 'yes', get_option( 'wp_scholar_keep_data' ) ); ?> />
+                      <?php esc_html_e( 'Keep data when the plugin is deleted', 'google-scholar-wp' ); ?>
+                    </label>
+                    <p class="description"><?php esc_html_e( 'When unticked, deleting the plugin from the Plugins screen also removes its settings and data.', 'google-scholar-wp' ); ?></p>
+                  </td>
+                </tr>
               </table>
             </div>
 

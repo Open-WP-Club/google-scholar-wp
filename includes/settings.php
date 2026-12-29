@@ -148,6 +148,7 @@ class Settings
     // Sanitize and save settings
     $sanitized = $this->sanitize_settings($input, $current_settings);
     update_option($this->option_name, $sanitized);
+    update_option('wp_scholar_keep_data', isset($_POST['wp_scholar_keep_data']) ? 'yes' : 'no', false);
     $additional_input = preg_split('/\r\n|\r|\n/', (string) ($input['profile_ids'] ?? ''));
     ProfileStore::change_default_id(
       is_array($current_settings) ? ($current_settings['profile_id'] ?? '') : '',
