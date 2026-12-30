@@ -43,7 +43,7 @@ class Shortcode {
 		$valid = array( 'title', 'year', 'citations' );
 
 	  // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display preference, whitelisted below.
-		$requested = isset( $_GET['scholar_sort_by'] ) && is_string( $_GET['scholar_sort_by'] ) ? $_GET['scholar_sort_by'] : '';
+		$requested = isset( $_GET['scholar_sort_by'] ) && is_string( $_GET['scholar_sort_by'] ) ? sanitize_key( wp_unslash( $_GET['scholar_sort_by'] ) ) : '';
 		if ( in_array( $requested, $valid, true ) ) {
 		  // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- compared against a fixed value only.
 			$order = isset( $_GET['scholar_sort_order'] ) && $_GET['scholar_sort_order'] === 'asc' ? 'asc' : 'desc';
@@ -129,7 +129,8 @@ class Shortcode {
 
 		// Get current page from URL parameter
 		$page_arg     = $this->page_arg_for( $profile_id, $default_profile_id );
-		$current_page = isset( $_GET[ $page_arg ] ) ? max( 1, intval( sanitize_text_field( $_GET[ $page_arg ] ) ) ) : 1;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only page number.
+		$current_page = isset( $_GET[ $page_arg ] ) ? max( 1, absint( $_GET[ $page_arg ] ) ) : 1;
 		$per_page     = max( 1, min( 100, intval( $atts['per_page'] ) ) ); // Limit between 1-100
 
 		// Calculate pagination

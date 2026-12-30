@@ -39,6 +39,10 @@ class ShortcodeTest extends TestCase
     {
         parent::setUp();
         Monkey\setUp();
+        Functions\when('wp_unslash')->returnArg();
+        Functions\when('sanitize_key')->alias(
+            static fn($key) => preg_replace('/[^a-z0-9_\-]/', '', strtolower((string) $key))
+        );
 
         $this->shortcode = new TestableShortcode();
     }

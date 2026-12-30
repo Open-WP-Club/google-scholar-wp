@@ -75,12 +75,12 @@ class Settings {
 		}
 
 		// Verify nonce
-		if ( ! wp_verify_nonce( $_POST['scholar_settings_nonce'], 'scholar_profile_settings' ) ) {
+		if ( ! isset( $_POST['scholar_settings_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['scholar_settings_nonce'] ) ), 'scholar_profile_settings' ) ) {
 			wp_die( esc_html__( 'Security check failed.', 'google-scholar-wp' ) );
 		}
 
-		// Sanitize and validate settings
-		$input = wp_unslash( $_POST['scholar_profile_settings'] );
+		// Sanitize and validate settings. Each field is sanitized where it is read below.
+		$input = wp_unslash( $_POST['scholar_profile_settings'] ?? array() ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		if ( ! is_array( $input ) ) {
 			$input = array();
 		}
@@ -180,7 +180,7 @@ class Settings {
 		}
 
 		// Verify nonce before anything else
-		if ( ! isset( $_POST['scholar_refresh_nonce'] ) || ! wp_verify_nonce( $_POST['scholar_refresh_nonce'], 'refresh_scholar_profile' ) ) {
+		if ( ! isset( $_POST['scholar_refresh_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['scholar_refresh_nonce'] ) ), 'refresh_scholar_profile' ) ) {
 			wp_die( esc_html__( 'Security check failed.', 'google-scholar-wp' ) );
 		}
 
@@ -188,7 +188,7 @@ class Settings {
 		// so enforce the mode here as well as in the settings-page UI.
 		$options            = get_option( $this->option_name, array() );
 		$default_profile_id = $options['profile_id'] ?? '';
-		$profile_id         = ProfileStore::normalize_id( $_POST['scholar_target_profile_id'] ?? $default_profile_id );
+		$profile_id         = ProfileStore::normalize_id( wp_unslash( $_POST['scholar_target_profile_id'] ?? $default_profile_id ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- normalize_id() runs sanitize_text_field().
 		if ( ! ProfileStore::is_registered( $profile_id, $default_profile_id ) ) {
 			$profile_id = $default_profile_id;
 		}
@@ -355,7 +355,7 @@ class Settings {
 		}
 
 		// Verify nonce
-		if ( ! isset( $_POST['scholar_clear_nonce'] ) || ! wp_verify_nonce( $_POST['scholar_clear_nonce'], 'clear_stale_data' ) ) {
+		if ( ! isset( $_POST['scholar_clear_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['scholar_clear_nonce'] ) ), 'clear_stale_data' ) ) {
 			wp_die( esc_html__( 'Security check failed.', 'google-scholar-wp' ) );
 		}
 
@@ -385,13 +385,13 @@ class Settings {
 			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'google-scholar-wp' ) );
 		}
 
-		if ( ! isset( $_POST['scholar_sync_download_nonce'] ) || ! wp_verify_nonce( $_POST['scholar_sync_download_nonce'], 'download_scholar_sync_script' ) ) {
+		if ( ! isset( $_POST['scholar_sync_download_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['scholar_sync_download_nonce'] ) ), 'download_scholar_sync_script' ) ) {
 			wp_die( esc_html__( 'Security check failed.', 'google-scholar-wp' ) );
 		}
 
 		$options            = get_option( $this->option_name, array() );
 		$default_profile_id = $options['profile_id'] ?? '';
-		$profile_id         = ProfileStore::normalize_id( $_POST['scholar_target_profile_id'] ?? $default_profile_id );
+		$profile_id         = ProfileStore::normalize_id( wp_unslash( $_POST['scholar_target_profile_id'] ?? $default_profile_id ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- normalize_id() runs sanitize_text_field().
 		if ( ! ProfileStore::is_registered( $profile_id, $default_profile_id ) ) {
 			wp_safe_redirect(
 				add_query_arg(
@@ -466,11 +466,11 @@ class Settings {
 			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'google-scholar-wp' ) );
 		}
 
-		if ( ! isset( $_POST['scholar_sync_revoke_nonce'] ) || ! wp_verify_nonce( $_POST['scholar_sync_revoke_nonce'], 'revoke_scholar_sync_credential' ) ) {
+		if ( ! isset( $_POST['scholar_sync_revoke_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['scholar_sync_revoke_nonce'] ) ), 'revoke_scholar_sync_credential' ) ) {
 			wp_die( esc_html__( 'Security check failed.', 'google-scholar-wp' ) );
 		}
 
-		$uuid = isset( $_POST['uuid'] ) ? sanitize_text_field( $_POST['uuid'] ) : '';
+		$uuid = isset( $_POST['uuid'] ) ? sanitize_text_field( wp_unslash( $_POST['uuid'] ) ) : '';
 		if ( $uuid !== '' ) {
 			$user_id = get_current_user_id();
 			foreach ( $this->get_sync_credentials( $user_id ) as $item ) {
@@ -539,16 +539,18 @@ class Settings {
 			wp_die( esc_html__( 'You do not have sufficient permissions to access this page.', 'google-scholar-wp' ) );
 		}
 
-		if ( ! isset( $_POST['scholar_import_nonce'] ) || ! wp_verify_nonce( $_POST['scholar_import_nonce'], 'import_scholar_profile' ) ) {
+		if ( ! isset( $_POST['scholar_import_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['scholar_import_nonce'] ) ), 'import_scholar_profile' ) ) {
 			wp_die( esc_html__( 'Security check failed.', 'google-scholar-wp' ) );
 		}
 
-		$content     = isset( $_POST['scholar_import_content'] ) ? wp_unslash( $_POST['scholar_import_content'] ) : '';
+		// Pasted Scholar HTML or bookmarklet JSON: the scraper parses it and only
+		// the extracted, sanitized fields are stored, so it must reach it intact.
+		$content     = isset( $_POST['scholar_import_content'] ) ? wp_unslash( $_POST['scholar_import_content'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$import_mode = isset( $_POST['scholar_import_mode'] ) && $_POST['scholar_import_mode'] === 'append'
 		? 'append'
 		: 'replace';
 
-		$target_profile_id = ProfileStore::normalize_id( wp_unslash( $_POST['scholar_target_profile_id'] ?? '' ) );
+		$target_profile_id = ProfileStore::normalize_id( wp_unslash( $_POST['scholar_target_profile_id'] ?? '' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- normalize_id() runs sanitize_text_field().
 		$result            = $this->process_import( $content, $import_mode, 'browser', $target_profile_id );
 
 		if ( isset( $result['error'] ) ) {
@@ -991,6 +993,10 @@ class Settings {
 		$is_data_stale          = $scheduler->is_data_stale();
 		$messages               = array();
 
+		// The query args below come from this plugin's own redirects and only pick
+		// which status message to show; they change nothing, so no nonce is needed.
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended
+
 		// Debug: Log only known page-related parameters
 		if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
 			$safe_params = array_intersect_key(
@@ -1004,7 +1010,7 @@ class Settings {
 		if ( isset( $_GET['settings-error'] ) ) {
 			$messages[] = array(
 				'type'    => 'error',
-				'message' => '⚠ ' . sanitize_text_field( urldecode( $_GET['settings-error'] ) ),
+				'message' => '⚠ ' . sanitize_text_field( urldecode( wp_unslash( $_GET['settings-error'] ) ) ), // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized right after decoding.
 			);
 		}
 
@@ -1069,6 +1075,7 @@ class Settings {
 				'message' => __( '✓ Settings saved successfully!', 'google-scholar-wp' ),
 			);
 		}
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
 		// Add data status warning if needed
 		if ( $is_data_stale && ! empty( get_option( 'scholar_profile_data' ) ) ) {
