@@ -6,10 +6,18 @@
   "require": {
     "php": ">=8.2"
   },
+  "repositories": [
+    {
+      "type": "vcs",
+      "url": "https://github.com/Open-WP-Club/dev-tools",
+      "no-api": true
+    }
+  ],
   "require-dev": {
     "antecedent/patchwork": "^2.2.6",
     "brain/monkey": "^2.8",
     "mockery/mockery": "^1.6.12",
+    "openwpclub/dev-tools": "^1.0",
     "phpunit/phpunit": "^13.5"
   },
   "autoload": {
@@ -24,12 +32,16 @@
   },
   "config": {
     "allow-plugins": {
-      "dealerdirect/phpcodesniffer-composer-installer": true
+      "dealerdirect/phpcodesniffer-composer-installer": true,
+      "digitalrevolution/php-codesniffer-baseline": true
     },
     "sort-packages": true
   },
   "scripts": {
     "test": "phpunit",
-    "test:coverage": "phpunit --coverage-text"
+    "test:coverage": "phpunit --coverage-text",
+    "check": "owc-check",
+    "post-install-cmd": "test ! -f vendor/bin/owc-hooks || vendor/bin/owc-hooks install",
+    "post-update-cmd": "test ! -f vendor/bin/owc-hooks || vendor/bin/owc-hooks install"
   }
 }

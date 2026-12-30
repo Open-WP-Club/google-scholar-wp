@@ -22,7 +22,7 @@ Describe the feature and explain why it would be useful.
 1. **Fork** the repository
 2. **Create a branch** for your changes: `git checkout -b feature-name`
 3. **Make your changes** following our coding standards
-4. **Test** your changes: run `composer test` and check them on a WordPress installation
+4. **Test** your changes: run `composer check` and check them on a WordPress installation
 5. **Commit** with clear messages describing your changes
 6. **Push** to your fork and submit a pull request
 
@@ -74,6 +74,19 @@ npm test
 `assets/js/scholar-bookmarklet.min.js` is generated - edit
 `scholar-bookmarklet.js` and run `npm run build`. CI fails if the two are
 out of sync (`npm run build:check`).
+
+## Quality checks
+
+`composer install` also installs git hooks from
+[openwpclub/dev-tools](https://github.com/Open-WP-Club/dev-tools): the
+pre-commit hook checks the staged files (coding standard and security sniffs,
+secrets, `ABSPATH` guards), the pre-push hook runs every check, PHPStan and the
+tests included. Run them yourself with `composer check`, and let PHPCS fix the
+formatting with `vendor/bin/owc-check --fix`. CI runs the same checks.
+
+Findings that predate the checks are listed in `phpcs.baseline.xml` and
+`phpstan-baseline.neon`; new code must be clean. When you fix one, run
+`vendor/bin/owc-check --baseline` to shrink the baseline.
 
 ## Questions?
 

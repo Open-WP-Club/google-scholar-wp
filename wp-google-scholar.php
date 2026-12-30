@@ -17,27 +17,27 @@
  */
 
 // Prevent direct access
-if (!defined('ABSPATH')) {
-  exit;
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
 }
 
 // Define plugin constants
-define('WP_SCHOLAR_VERSION', '1.9.0');
-define('WP_SCHOLAR_PLUGIN_FILE', __FILE__);
-define('WP_SCHOLAR_PLUGIN_DIR', plugin_dir_path(__FILE__));
-define('WP_SCHOLAR_PLUGIN_URL', plugin_dir_url(__FILE__));
-define('WP_SCHOLAR_MAX_CONSECUTIVE_FAILURES', 5);
+define( 'WP_SCHOLAR_VERSION', '1.9.0' );
+define( 'WP_SCHOLAR_PLUGIN_FILE', __FILE__ );
+define( 'WP_SCHOLAR_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
+define( 'WP_SCHOLAR_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
+define( 'WP_SCHOLAR_MAX_CONSECUTIVE_FAILURES', 5 );
 
 require_once WP_SCHOLAR_PLUGIN_DIR . 'includes/functions.php';
 
-spl_autoload_register('wp_scholar_autoload');
+spl_autoload_register( 'wp_scholar_autoload' );
 
-add_action('plugins_loaded', 'wp_scholar_init');
-add_action('admin_enqueue_scripts', 'wp_scholar_enqueue_admin_styles');
-add_action('admin_notices', 'wp_scholar_admin_notices');
-add_action('scholar_profile_cleanup_errors', 'wp_scholar_cleanup_errors');
-add_filter('plugin_row_meta', 'wp_scholar_plugin_row_meta', 10, 2);
+add_action( 'plugins_loaded', 'wp_scholar_init' );
+add_action( 'admin_enqueue_scripts', 'wp_scholar_enqueue_admin_styles' );
+add_action( 'admin_notices', 'wp_scholar_admin_notices' );
+add_action( 'scholar_profile_cleanup_errors', 'wp_scholar_cleanup_errors' );
+add_filter( 'plugin_row_meta', 'wp_scholar_plugin_row_meta', 10, 2 );
 
-register_activation_hook(__FILE__, 'wp_scholar_activate');
-register_deactivation_hook(__FILE__, 'wp_scholar_deactivate');
-register_uninstall_hook(__FILE__, 'wp_scholar_uninstall');
+register_activation_hook( __FILE__, 'wp_scholar_activate' );
+register_deactivation_hook( __FILE__, 'wp_scholar_deactivate' );
+register_uninstall_hook( __FILE__, 'wp_scholar_uninstall' );
