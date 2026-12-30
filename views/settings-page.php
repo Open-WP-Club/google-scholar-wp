@@ -562,13 +562,11 @@ $cooldown_remaining = $can_refresh ? 0 : ceil( ( $cooldown_period - $time_since_
 				<?php if ( ! empty( $options['profile_id'] ) ) : ?>
 				<div class="scholar-empty-actions">
 					<p><strong><?php esc_html_e( 'Profile ID set:', 'google-scholar-wp' ); ?></strong> <?php echo esc_html( $options['profile_id'] ); ?></p>
-					<p><em>
-					<?php
+					<p><em><?php
 					echo $update_method === 'browser'
 						? esc_html__( 'Use the Browser-Assisted Import panel in step 3 to load your data.', 'google-scholar-wp' )
 						: esc_html__( 'Click "Refresh Profile Data" in step 3 to load your data.', 'google-scholar-wp' );
-					?>
-						</em></p>
+					?></em></p>
 				</div>
 				<?php else : ?>
 				<div class="scholar-empty-actions">
