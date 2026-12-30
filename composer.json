@@ -41,7 +41,7 @@
     "test": "phpunit",
     "test:coverage": "phpunit --coverage-text",
     "check": "owc-check",
-    "post-install-cmd": "owc-hooks install",
-    "post-update-cmd": "owc-hooks install"
+    "post-install-cmd": "test ! -f vendor/bin/owc-hooks || vendor/bin/owc-hooks install",
+    "post-update-cmd": "test ! -f vendor/bin/owc-hooks || vendor/bin/owc-hooks install"
   }
 }
